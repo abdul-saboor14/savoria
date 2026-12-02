@@ -12,55 +12,66 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import {
-  AlertCircle,
   ArrowLeft,
   CheckCircle2,
   ChefHat,
-  Clock3,
   Crown,
+  Eye,
+  EyeOff,
   Loader2,
-  Mail,
+  Plus,
   RefreshCw,
   ShieldCheck,
-  UserCog,
-  UserRound,
+  UserRoundPlus,
   Users,
   UtensilsCrossed,
+  Ban,
+  RotateCcw,
+  AlertTriangle,
 } from "lucide-react";
 
 import { authClient } from "@/lib/auth-client";
 
 type StaffRole = "admin" | "menu_editor" | "waiter";
-
-type AssignableRole = "user" | "menu_editor" | "waiter";
+type ManagedRole = "menu_editor" | "waiter";
+type StaffAction = "suspend" | "reactivate";
 
 type StaffMember = {
   id: string;
   name: string;
   email: string;
   role: StaffRole;
-  email_verified: boolean;
+  banned: boolean | null;
+  ban_reason?: string | null;
   created_at: string;
 };
 
-type StaffStatistics = {
-  total: number;
-  admins: number;
-  editors: number;
-  waiters: number;
+type CreateForm = {
+  name: string;
+  email: string;
+  password: string;
+  role: ManagedRole;
 };
 
-const ROLE_LABELS: Record<StaffRole, string> = {
-  admin: "Main Admin",
+const emptyForm: CreateForm = {
+  name: "",
+  email: "",
+  password: "",
+  role: "menu_editor",
+};
+
+const roleLabels: Record<StaffRole, string> = {
+  admin: "Main Administrator",
   menu_editor: "Menu Editor",
   waiter: "Waiter",
 };
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error
-    ? error.message
-    : "Something went wrong. Please try again.";
-}
+const inputClass =
+  "w-full rounded-lg border border-[#D8CABC] " +
+  "bg-white px-4 py-3 text-sm text-[#211A17] " +
+  "outline-none focus:border-[#B96B4B] " +
+  "focus:ring-2 focus:ring-[#B96B4B]/20 " +
+  "disabled:opacity-60";
 
 async function parseResponse(response: Response) {
   const data = await response.json().catch(() => null);
@@ -68,7 +79,6 @@ async function parseResponse(response: Response) {
   if (!response.ok) {
     throw new Error(
       data?.error ||
-        data?.message ||
         `Request failed (${response.status}).`
     );
   }
@@ -76,7 +86,13 @@ async function parseResponse(response: Response) {
   return data;
 }
 
-function formatDate(value: string) {
+function errorMessage(error: unknown): string {
+  return error instanceof Error
+    ? error.message
+    : "Something went wrong. Please try again.";
+}
+
+function formatDate(value: string): string {
   const date = new Date(value);
 
   if (Number.isNaN(date.getTime())) {
@@ -91,58 +107,38 @@ function formatDate(value: string) {
   });
 }
 
-function roleBadge(role: StaffRole) {
-  if (role === "admin") {
-    return "border-[#D9B985] bg-[#FBF0DC] text-[#8A5A23]";
-  }
-
-  if (role === "menu_editor") {
-    return "border-blue-200 bg-blue-50 text-blue-800";
-  }
-
-  return "border-green-200 bg-green-50 text-green-800";
-}
-
-function roleIcon(role: StaffRole) {
-  if (role === "admin") return <Crown size={18} />;
-
-  if (role === "menu_editor") {
-    return <ChefHat size={18} />;
-  }
-
-  return <UtensilsCrossed size={18} />;
-}
-
 export default function AdminStaffPage() {
   const router = useRouter();
 
   const {
     data: session,
-    isPending: sessionLoading,
+    isPending,
   } = authClient.useSession();
 
+  const sessionId = session?.user.id;
+  const sessionRole = session?.user.role;
+
   const isAdmin =
-    Boolean(session) && session?.user.role === "admin";
+    Boolean(sessionId) && sessionRole === "admin";
 
   const [staff, setStaff] = useState<StaffMember[]>([]);
 
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const [email, setEmail] = useState("");
-  const [selectedRole, setSelectedRole] =
-    useState<AssignableRole>("menu_editor");
+  const [showCreate, setShowCreate] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
-  const [editingEmail, setEditingEmail] = useState<
-    string | null
-  >(null);
+  const [form, setForm] = useState<CreateForm>({
+    ...emptyForm,
+  });
 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   const loadStaff = useCallback(async () => {
     setLoading(true);
-    setError("");
 
     try {
       const response = await fetch("/api/staff", {
@@ -153,7 +149,7 @@ export default function AdminStaffPage() {
       const data = await parseResponse(response);
 
       if (!Array.isArray(data.staff)) {
-        throw new Error("Invalid staff API response.");
+        throw new Error("Invalid staff response.");
       }
 
       setStaff(data.staff);
@@ -165,22 +161,20 @@ export default function AdminStaffPage() {
   }, []);
 
   useEffect(() => {
-    if (sessionLoading) return;
+    if (isPending) return;
 
-    if (!session) {
+    if (!sessionId) {
       router.replace("/admin/login");
       return;
     }
 
     if (!isAdmin) {
-      const role = session.user.role;
-
       router.replace(
-        role === "menu_editor"
+        sessionRole === "menu_editor"
           ? "/editor"
-          : role === "waiter"
-          ? "/waiter"
-          : "/account/dashboard"
+          : sessionRole === "waiter"
+            ? "/waiter"
+            : "/account/dashboard"
       );
 
       return;
@@ -188,35 +182,123 @@ export default function AdminStaffPage() {
 
     void loadStaff();
   }, [
-    sessionLoading,
-    session,
+    isPending,
+    sessionId,
+    sessionRole,
     isAdmin,
     router,
     loadStaff,
   ]);
 
-  const statistics = useMemo<StaffStatistics>(() => {
+  const stats = useMemo(() => {
     return {
       total: staff.length,
+
       admins: staff.filter(
         (person) => person.role === "admin"
       ).length,
+
       editors: staff.filter(
         (person) => person.role === "menu_editor"
       ).length,
+
       waiters: staff.filter(
         (person) => person.role === "waiter"
+      ).length,
+
+      suspended: staff.filter(
+        (person) => person.banned === true
       ).length,
     };
   }, [staff]);
 
-  async function updateStaffRole(
-    accountEmail: string,
-    role: AssignableRole
+  function updateForm<K extends keyof CreateForm>(
+    key: K,
+    value: CreateForm[K]
   ) {
-    if (saving) return;
+    setForm((current) => ({
+      ...current,
+      [key]: value,
+    }));
+  }
 
-    setSaving(true);
+  async function createStaff(
+    event: FormEvent<HTMLFormElement>
+  ) {
+    event.preventDefault();
+
+    if (busy) return;
+
+    if (form.password.length < 12) {
+      setError(
+        "Temporary password must contain at least 12 characters."
+      );
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    setNotice("");
+
+    try {
+      const response = await fetch(
+        "/api/staff/create",
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            name: form.name.trim(),
+            email: form.email.trim().toLowerCase(),
+            password: form.password,
+            role: form.role,
+          }),
+        }
+      );
+
+      const data = await parseResponse(response);
+
+      setNotice(
+        data.message ||
+          "Staff account created successfully."
+      );
+
+      setForm({ ...emptyForm });
+      setShowCreate(false);
+      setShowPassword(false);
+
+      await loadStaff();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateStaffRole(
+    person: StaffMember,
+    nextRole: ManagedRole
+  ) {
+    if (
+      busy ||
+      person.role === "admin" ||
+      person.role === nextRole
+    ) {
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Change ${person.name}'s role to ${
+        roleLabels[nextRole]
+      }?\n\nTheir active sessions will be revoked.`
+    );
+
+    if (!confirmed) return;
+
+    setBusy(true);
+    setBusyId(person.id);
     setError("");
     setNotice("");
 
@@ -228,8 +310,8 @@ export default function AdminStaffPage() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          email: accountEmail,
-          role,
+          email: person.email,
+          role: nextRole,
         }),
       });
 
@@ -242,68 +324,67 @@ export default function AdminStaffPage() {
       await loadStaff();
     } catch (err) {
       setError(errorMessage(err));
+      await loadStaff();
     } finally {
-      setSaving(false);
+      setBusy(false);
+      setBusyId(null);
     }
   }
 
-  async function handleAssignRole(
-    event: FormEvent<HTMLFormElement>
-  ) {
-    event.preventDefault();
-
-    const cleanEmail = email.trim().toLowerCase();
-
-    if (!cleanEmail) {
-      setError("Please enter a registered account email.");
-      return;
-    }
-
-    await updateStaffRole(cleanEmail, selectedRole);
-
-    setEmail("");
-  }
-
-  async function handleRemoveStaff(person: StaffMember) {
-    if (saving || person.role === "admin") return;
-
-    const confirmed = window.confirm(
-      `Remove ${person.name}'s staff access?\n\nTheir account will become a Customer account. They will need to sign in again.`
-    );
-
-    if (!confirmed) return;
-
-    await updateStaffRole(person.email, "user");
-  }
-
-  async function handleChangeRole(
+  async function changeStaffStatus(
     person: StaffMember,
-    nextRole: "menu_editor" | "waiter"
+    action: StaffAction
   ) {
-    if (saving || person.role === "admin") return;
+    if (busy || person.role === "admin") return;
 
-    if (person.role === nextRole) return;
+    const isSuspension = action === "suspend";
 
-    const confirmed = window.confirm(
-      `Change ${person.name}'s role from ${
-        ROLE_LABELS[person.role]
-      } to ${ROLE_LABELS[nextRole]}?\n\nTheir active sessions will be revoked.`
-    );
+    const confirmation = isSuspension
+      ? `Suspend ${person.name}?\n\nThis employee will lose access to their staff dashboard and active sessions will be revoked.`
+      : `Reactivate ${person.name}?\n\nThis employee will be able to sign in again using their existing credentials.`;
 
-    if (!confirmed) return;
+    if (!window.confirm(confirmation)) return;
 
-    setEditingEmail(person.email);
+    setBusy(true);
+    setBusyId(person.id);
+    setError("");
+    setNotice("");
 
     try {
-      await updateStaffRole(person.email, nextRole);
+      const response = await fetch("/api/staff", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          userId: person.id,
+          action,
+        }),
+      });
+
+      const data = await parseResponse(response);
+
+      setNotice(
+        data.message ||
+          (isSuspension
+            ? "Staff account suspended."
+            : "Staff account reactivated.")
+      );
+
+      await loadStaff();
+    } catch (err) {
+      setError(errorMessage(err));
+      await loadStaff();
     } finally {
-      setEditingEmail(null);
+      setBusy(false);
+      setBusyId(null);
     }
   }
 
-  if (sessionLoading || !session || !isAdmin) {
+  if (isPending || !sessionId || !isAdmin) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#F8F4ED] text-[#211A17]">
+      <main className="flex min-h-screen items-center justify-center bg-[#F4EDE3] text-[#211A17]">
         <Loader2
           size={26}
           className="mr-3 animate-spin text-[#B96B4B]"
@@ -315,332 +396,192 @@ export default function AdminStaffPage() {
 
   return (
     <main className="min-h-screen bg-[#F8F4ED] text-[#211A17]">
+
       {/* HEADER */}
 
       <header className="bg-[#211A17] text-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-5 px-6 py-6">
+
           <Link
             href="/"
-            className="font-serif text-4xl font-semibold"
+            className="font-serif text-3xl font-semibold"
           >
             Savoria
             <span className="text-[#D99B74]">.</span>
           </Link>
 
-          <nav className="flex flex-wrap items-center gap-5 text-sm">
-            <Link
-              href="/admin"
-              className="flex items-center gap-2 text-[#E6D5C9] hover:text-white"
-            >
-              <ArrowLeft size={17} />
-              Dashboard
-            </Link>
-
-            <Link
-              href="/admin/menu"
-              className="text-[#E6D5C9] hover:text-white"
-            >
-              Menu
-            </Link>
-
-            <Link
-              href="/admin/orders"
-              className="text-[#E6D5C9] hover:text-white"
-            >
-              Orders
-            </Link>
-
-            <Link
-              href="/admin/settings"
-              className="text-[#E6D5C9] hover:text-white"
-            >
-              Settings
-            </Link>
-          </nav>
+          <Link
+            href="/admin"
+            className="flex items-center gap-2 text-sm text-[#E6D5C9] hover:text-white"
+          >
+            <ArrowLeft size={18} />
+            Main Dashboard
+          </Link>
         </div>
       </header>
 
       {/* HERO */}
 
-      <section className="bg-[#30231E] px-6 py-16 text-white">
+      <section className="bg-[#30231E] px-6 py-14 text-white">
         <div className="mx-auto max-w-7xl">
-          <p className="mb-5 text-xs font-bold uppercase tracking-[0.25em] text-[#D99B74]">
+
+          <p className="mb-4 text-xs font-bold uppercase tracking-[0.25em] text-[#D99B74]">
             Savoria Administration
           </p>
 
-          <h1 className="font-serif text-5xl md:text-7xl">
+          <h1 className="font-serif text-5xl md:text-6xl">
             Staff{" "}
-            <em className="text-[#D99B74]">Management.</em>
+            <em className="text-[#D99B74]">
+              Management.
+            </em>
           </h1>
 
           <p className="mt-6 max-w-2xl text-sm leading-8 text-[#E8DCD3]">
-            Manage your restaurant team, assign staff roles,
-            and control access to Savoria's operations.
+            Create and manage staff accounts, assign
+            roles, and control access to restaurant
+            operations.
           </p>
-
-          <div className="mt-7 flex items-center gap-3 text-xs text-[#D8BAA5]">
-            <ShieldCheck size={19} />
-            Main Administrator Access Only
-          </div>
         </div>
       </section>
 
-      {/* MAIN CONTENT */}
+      <div className="mx-auto max-w-7xl px-5 py-10 md:px-8">
 
-      <div className="mx-auto max-w-7xl px-5 py-12 md:px-8 md:py-16">
+        {/* NOTIFICATIONS */}
+
         {error && (
           <div
             role="alert"
-            className="mb-7 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-700"
+            className="mb-6 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-700"
           >
-            <AlertCircle size={21} className="shrink-0" />
-
-            <p className="flex-1">{error}</p>
-
-            <button
-              type="button"
-              onClick={() => setError("")}
-              className="text-xs font-bold underline"
-            >
-              Dismiss
-            </button>
+            <AlertTriangle
+              size={20}
+              className="shrink-0"
+            />
+            {error}
           </div>
         )}
 
         {notice && (
           <div
             role="status"
-            className="mb-7 flex items-start gap-3 rounded-xl border border-green-200 bg-green-50 p-5 text-sm text-green-800"
+            className="mb-6 flex items-center gap-3 rounded-xl border border-green-200 bg-green-50 p-5 text-sm text-green-800"
           >
-            <CheckCircle2 size={21} className="shrink-0" />
-
-            <p className="flex-1">{notice}</p>
-
-            <button
-              type="button"
-              onClick={() => setNotice("")}
-              className="text-xs font-bold underline"
-            >
-              Dismiss
-            </button>
+            <CheckCircle2 size={20} />
+            {notice}
           </div>
         )}
 
         {/* STATISTICS */}
 
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <StatCard
-            label="Total Staff"
-            value={statistics.total}
-            icon={<Users size={23} />}
-          />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          {[
+            ["Total Accounts", stats.total],
+            ["Administrators", stats.admins],
+            ["Menu Editors", stats.editors],
+            ["Waiters", stats.waiters],
+            ["Suspended", stats.suspended],
+          ].map(([label, value]) => (
+            <div
+              key={String(label)}
+              className="rounded-xl border border-[#E6D8CB] bg-white p-5"
+            >
+              <p className="text-xs font-bold uppercase tracking-wider text-[#80756D]">
+                {label}
+              </p>
 
-          <StatCard
-            label="Main Admins"
-            value={statistics.admins}
-            icon={<Crown size={23} />}
-          />
-
-          <StatCard
-            label="Menu Editors"
-            value={statistics.editors}
-            icon={<ChefHat size={23} />}
-          />
-
-          <StatCard
-            label="Waiters"
-            value={statistics.waiters}
-            icon={<UtensilsCrossed size={23} />}
-          />
+              <p className="mt-4 font-serif text-4xl text-[#B96B4B]">
+                {value}
+              </p>
+            </div>
+          ))}
         </div>
 
-        <div className="mt-10 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_350px]">
-          {/* STAFF LIST */}
+        {/* CREATE STAFF ACCOUNT */}
 
-          <section className="overflow-hidden rounded-2xl border border-[#E7D9CA] bg-[#FFFCF8]">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E9DED3] p-7">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#B96B4B]">
-                  Restaurant Team
-                </p>
+        <section className="mt-9 overflow-hidden rounded-2xl border border-[#E6D8CB] bg-white">
 
-                <h2 className="mt-3 font-serif text-3xl">
-                  Staff Accounts
-                </h2>
+          <div className="flex flex-wrap items-center justify-between gap-5 p-7">
+            <div>
+              <h2 className="font-serif text-3xl">
+                Staff Accounts
+              </h2>
 
-                <p className="mt-3 text-sm text-[#80756D]">
-                  Manage existing team members.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void loadStaff()}
-                disabled={loading || saving}
-                className="inline-flex items-center gap-2 rounded-xl border border-[#D8C9BA] px-4 py-3 text-sm font-semibold disabled:opacity-50"
-              >
-                <RefreshCw
-                  size={17}
-                  className={loading ? "animate-spin" : ""}
-                />
-                Refresh
-              </button>
+              <p className="mt-3 text-sm leading-7 text-[#80756D]">
+                Create employee accounts and assign
+                their initial permissions.
+              </p>
             </div>
 
-            {loading ? (
-              <div className="flex min-h-64 items-center justify-center gap-3">
-                <Loader2
-                  size={24}
-                  className="animate-spin text-[#B96B4B]"
-                />
-                Loading staff...
-              </div>
-            ) : staff.length === 0 ? (
-              <div className="p-14 text-center">
-                <Users
-                  size={44}
-                  className="mx-auto text-[#B96B4B]"
+            <button
+              type="button"
+              onClick={() => {
+                setShowCreate((current) => !current);
+                setForm({ ...emptyForm });
+                setShowPassword(false);
+                setError("");
+                setNotice("");
+              }}
+              disabled={busy}
+              className="flex items-center gap-2 rounded-lg bg-[#B96B4B] px-5 py-3.5 text-sm font-bold text-white transition hover:bg-[#A65B3C] disabled:opacity-50"
+            >
+              <Plus size={19} />
+
+              {showCreate
+                ? "Close Form"
+                : "Create Staff Account"}
+            </button>
+          </div>
+
+          {showCreate && (
+            <form
+              onSubmit={createStaff}
+              className="border-t border-[#E6D8CB] bg-[#FFFCF8] p-7"
+            >
+              <div className="mb-7 flex items-center gap-3">
+                <UserRoundPlus
+                  size={25}
+                  className="text-[#B96B4B]"
                 />
 
-                <h3 className="mt-5 font-serif text-2xl">
-                  No Staff Accounts Found
+                <h3 className="font-serif text-2xl">
+                  New Staff Account
                 </h3>
-
-                <p className="mt-3 text-sm text-[#80756D]">
-                  Assign a staff role using the form.
-                </p>
-              </div>
-            ) : (
-              <div className="divide-y divide-[#E9DED3]">
-                {staff.map((person) => {
-                  const protectedAccount =
-                    person.role === "admin";
-
-                  const isUpdating =
-                    editingEmail === person.email;
-
-                  return (
-                    <article
-                      key={person.id}
-                      className="p-6 md:p-7"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-5">
-                        <div className="flex min-w-0 items-start gap-4">
-                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#F2E3D7] text-[#B96B4B]">
-                            <UserRound size={24} />
-                          </div>
-
-                          <div className="min-w-0">
-                            <h3 className="break-words font-serif text-xl">
-                              {person.name}
-                            </h3>
-
-                            <p className="mt-2 flex items-center gap-2 break-all text-sm text-[#80756D]">
-                              <Mail
-                                size={15}
-                                className="shrink-0"
-                              />
-                              {person.email}
-                            </p>
-
-                            <p className="mt-3 text-xs text-[#93867B]">
-                              Joined {formatDate(person.created_at)}
-                            </p>
-                          </div>
-                        </div>
-
-                        <span
-                          className={`inline-flex items-center gap-2 rounded-full border px-3 py-2 text-xs font-bold ${roleBadge(
-                            person.role
-                          )}`}
-                        >
-                          {roleIcon(person.role)}
-                          {ROLE_LABELS[person.role]}
-                        </span>
-                      </div>
-
-                      {protectedAccount ? (
-                        <div className="mt-5 flex items-center gap-2 rounded-lg bg-[#F4EDE3] p-4 text-xs text-[#655A53]">
-                          <ShieldCheck
-                            size={17}
-                            className="shrink-0 text-[#B96B4B]"
-                          />
-                          Protected administrator account
-                        </div>
-                      ) : (
-                        <div className="mt-6 flex flex-wrap items-center gap-3">
-                          <label className="text-xs font-bold text-[#655A53]">
-                            Change Role
-                            <select
-                              value={person.role}
-                              disabled={saving}
-                              onChange={(event) =>
-                                void handleChangeRole(
-                                  person,
-                                  event.target.value as
-                                    | "menu_editor"
-                                    | "waiter"
-                                )
-                              }
-                              className="mt-2 block w-full rounded-lg border border-[#D8C9BA] bg-white px-4 py-3 text-sm text-[#211A17] disabled:opacity-50"
-                            >
-                              <option value="menu_editor">
-                                Menu Editor
-                              </option>
-
-                              <option value="waiter">
-                                Waiter
-                              </option>
-                            </select>
-                          </label>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleRemoveStaff(person)
-                            }
-                            disabled={saving}
-                            className="mt-5 rounded-lg border border-red-200 px-5 py-3 text-xs font-bold text-red-700 disabled:opacity-50"
-                          >
-                            {isUpdating
-                              ? "Updating..."
-                              : "Remove Staff Access"}
-                          </button>
-                        </div>
-                      )}
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          {/* ASSIGN ROLE FORM */}
-
-          <aside className="space-y-6 lg:sticky lg:top-6">
-            <section className="overflow-hidden rounded-2xl border border-[#E7D9CA] bg-[#FFFCF8]">
-              <div className="bg-[#211A17] p-7 text-white">
-                <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#D99B74]">
-                  Staff Role Assignment
-                </p>
-
-                <h2 className="mt-3 font-serif text-3xl">
-                  Assign Staff
-                </h2>
               </div>
 
-              <form
-                onSubmit={(event) =>
-                  void handleAssignRole(event)
-                }
-                className="space-y-6 p-7"
-              >
+              <div className="grid gap-5 md:grid-cols-2">
+
+                <div>
+                  <label
+                    htmlFor="staff-name"
+                    className="mb-2 block text-sm font-semibold"
+                  >
+                    Full Name
+                  </label>
+
+                  <input
+                    id="staff-name"
+                    required
+                    minLength={2}
+                    maxLength={100}
+                    value={form.name}
+                    onChange={(event) =>
+                      updateForm(
+                        "name",
+                        event.target.value
+                      )
+                    }
+                    placeholder="Employee name"
+                    disabled={busy}
+                    className={inputClass}
+                  />
+                </div>
+
                 <div>
                   <label
                     htmlFor="staff-email"
-                    className="mb-3 block text-sm font-bold"
+                    className="mb-2 block text-sm font-semibold"
                   >
-                    Registered Email Address
+                    Email Address
                   </label>
 
                   <input
@@ -648,38 +589,38 @@ export default function AdminStaffPage() {
                     type="email"
                     required
                     maxLength={254}
-                    value={email}
+                    value={form.email}
                     onChange={(event) =>
-                      setEmail(event.target.value)
+                      updateForm(
+                        "email",
+                        event.target.value
+                      )
                     }
-                    disabled={saving}
                     placeholder="staff@example.com"
-                    className="w-full rounded-xl border border-[#D8C9BA] bg-white px-4 py-4 text-sm outline-none focus:border-[#B96B4B]"
+                    disabled={busy}
+                    className={inputClass}
                   />
-
-                  <p className="mt-3 text-xs leading-6 text-[#80756D]">
-                    The person must already have a Savoria account.
-                  </p>
                 </div>
 
                 <div>
                   <label
                     htmlFor="staff-role"
-                    className="mb-3 block text-sm font-bold"
+                    className="mb-2 block text-sm font-semibold"
                   >
-                    Assign Role
+                    Staff Role
                   </label>
 
                   <select
                     id="staff-role"
-                    value={selectedRole}
-                    disabled={saving}
+                    value={form.role}
                     onChange={(event) =>
-                      setSelectedRole(
-                        event.target.value as AssignableRole
+                      updateForm(
+                        "role",
+                        event.target.value as ManagedRole
                       )
                     }
-                    className="w-full rounded-xl border border-[#D8C9BA] bg-white px-4 py-4 text-sm outline-none focus:border-[#B96B4B]"
+                    disabled={busy}
+                    className={inputClass}
                   >
                     <option value="menu_editor">
                       Menu Editor
@@ -688,165 +629,355 @@ export default function AdminStaffPage() {
                     <option value="waiter">
                       Waiter
                     </option>
-
-                    <option value="user">
-                      Customer — Remove Staff Access
-                    </option>
                   </select>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={saving || !email.trim()}
-                  className="flex w-full items-center justify-center gap-3 rounded-xl bg-[#B96B4B] px-5 py-4 text-sm font-bold text-white disabled:opacity-50"
-                >
-                  {saving ? (
-                    <>
-                      <Loader2
-                        size={19}
-                        className="animate-spin"
-                      />
-                      Updating...
-                    </>
-                  ) : (
-                    <>
-                      <UserCog size={19} />
-                      Update Account Role
-                    </>
-                  )}
-                </button>
-              </form>
-            </section>
+                <div>
+                  <label
+                    htmlFor="staff-password"
+                    className="mb-2 block text-sm font-semibold"
+                  >
+                    Temporary Password
+                  </label>
 
-            <section className="rounded-2xl bg-[#211A17] p-7 text-white">
-              <ShieldCheck
-                size={29}
-                className="text-[#D99B74]"
+                  <div className="relative">
+                    <input
+                      id="staff-password"
+                      type={
+                        showPassword
+                          ? "text"
+                          : "password"
+                      }
+                      required
+                      minLength={12}
+                      maxLength={128}
+                      autoComplete="new-password"
+                      value={form.password}
+                      onChange={(event) =>
+                        updateForm(
+                          "password",
+                          event.target.value
+                        )
+                      }
+                      placeholder="Minimum 12 characters"
+                      disabled={busy}
+                      className={`${inputClass} pr-12`}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setShowPassword(
+                          (current) => !current
+                        )
+                      }
+                      disabled={busy}
+                      aria-label={
+                        showPassword
+                          ? "Hide password"
+                          : "Show password"
+                      }
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#B96B4B]"
+                    >
+                      {showPassword ? (
+                        <EyeOff size={19} />
+                      ) : (
+                        <Eye size={19} />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <p className="mt-5 text-xs leading-6 text-[#80756D]">
+                Share temporary credentials privately.
+                A mandatory first-login password change
+                will be added before production use.
+              </p>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="mt-7 flex items-center justify-center gap-3 rounded-lg bg-[#211A17] px-6 py-4 text-sm font-bold text-white transition hover:bg-[#3A2B24] disabled:opacity-60"
+              >
+                {busy ? (
+                  <Loader2
+                    size={19}
+                    className="animate-spin"
+                  />
+                ) : (
+                  <UserRoundPlus size={19} />
+                )}
+
+                {busy
+                  ? "Creating Account..."
+                  : "Create Staff Account"}
+              </button>
+            </form>
+          )}
+        </section>
+
+        {/* TEAM DIRECTORY */}
+
+        <section className="mt-9 overflow-hidden rounded-2xl border border-[#E6D8CB] bg-white">
+
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E6D8CB] p-7">
+            <div>
+              <h2 className="font-serif text-3xl">
+                Team Directory
+              </h2>
+
+              <p className="mt-2 text-sm text-[#80756D]">
+                View, assign roles, suspend, and
+                reactivate restaurant employees.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void loadStaff()}
+              disabled={loading || busy}
+              className="flex items-center gap-2 rounded-lg border border-[#D8CABC] px-4 py-3 text-sm font-semibold disabled:opacity-50"
+            >
+              <RefreshCw
+                size={17}
+                className={loading ? "animate-spin" : ""}
+              />
+              Refresh
+            </button>
+          </div>
+
+          {loading ? (
+            <div className="flex min-h-44 items-center justify-center gap-3 text-[#80756D]">
+              <Loader2
+                className="animate-spin"
+                size={22}
+              />
+              Loading staff accounts...
+            </div>
+          ) : staff.length === 0 ? (
+            <div className="p-12 text-center">
+              <Users
+                size={42}
+                className="mx-auto text-[#B96B4B]"
               />
 
               <h3 className="mt-5 font-serif text-2xl">
-                Protected Access
+                No Staff Accounts Found
+              </h3>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#E6D8CB]">
+              {staff.map((person) => {
+                const protectedAdmin =
+                  person.role === "admin";
+
+                const suspended =
+                  person.banned === true;
+
+                const working =
+                  busy && busyId === person.id;
+
+                return (
+                  <div
+                    key={person.id}
+                    className="flex flex-wrap items-center justify-between gap-6 p-6"
+                  >
+                    {/* EMPLOYEE */}
+
+                    <div className="flex items-start gap-4">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#F1E3D8] text-[#B96B4B]">
+                        {person.role === "admin" ? (
+                          <Crown size={23} />
+                        ) : person.role === "menu_editor" ? (
+                          <ChefHat size={23} />
+                        ) : (
+                          <UtensilsCrossed size={23} />
+                        )}
+                      </div>
+
+                      <div>
+                        <h3 className="text-lg font-semibold">
+                          {person.name}
+                        </h3>
+
+                        <p className="mt-1 break-all text-sm text-[#80756D]">
+                          {person.email}
+                        </p>
+
+                        <p className="mt-2 text-xs text-[#80756D]">
+                          {roleLabels[person.role]}
+                          {" · "}
+                          Added {formatDate(
+                            person.created_at
+                          )}
+                        </p>
+
+                        <span
+                          className={`mt-3 inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-bold ${
+                            suspended
+                              ? "bg-red-50 text-red-700"
+                              : "bg-green-50 text-green-700"
+                          }`}
+                        >
+                          {suspended
+                            ? "Suspended"
+                            : "Active"}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* ACTIONS */}
+
+                    <div className="flex flex-wrap items-center gap-3">
+
+                      {protectedAdmin ? (
+                        <span className="flex items-center gap-2 rounded-lg border border-[#D9B985] bg-[#FBF0DC] px-4 py-3 text-xs font-bold text-[#8A5A23]">
+                          <ShieldCheck size={16} />
+                          Protected Admin
+                        </span>
+                      ) : (
+                        <>
+                          <select
+                            aria-label={`Role for ${person.name}`}
+                            value={person.role}
+                            onChange={(event) =>
+                              void updateStaffRole(
+                                person,
+                                event.target.value as ManagedRole
+                              )
+                            }
+                            disabled={busy}
+                            className="rounded-lg border border-[#D8CABC] bg-white px-4 py-3 text-sm disabled:opacity-50"
+                          >
+                            <option value="menu_editor">
+                              Menu Editor
+                            </option>
+
+                            <option value="waiter">
+                              Waiter
+                            </option>
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void changeStaffStatus(
+                                person,
+                                suspended
+                                  ? "reactivate"
+                                  : "suspend"
+                              )
+                            }
+                            disabled={busy}
+                            className={`flex items-center gap-2 rounded-lg border px-4 py-3 text-sm font-semibold disabled:opacity-50 ${
+                              suspended
+                                ? "border-green-200 text-green-700 hover:bg-green-50"
+                                : "border-red-200 text-red-700 hover:bg-red-50"
+                            }`}
+                          >
+                            {working ? (
+                              <Loader2
+                                size={17}
+                                className="animate-spin"
+                              />
+                            ) : suspended ? (
+                              <RotateCcw size={17} />
+                            ) : (
+                              <Ban size={17} />
+                            )}
+
+                            {suspended
+                              ? "Reactivate"
+                              : "Suspend"}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* PERMISSION DETAILS */}
+
+        <section className="mt-9 rounded-2xl border border-[#E6D8CB] bg-[#FFFCF8] p-7">
+
+          <h2 className="font-serif text-2xl">
+            Role Permissions
+          </h2>
+
+          <div className="mt-5 grid gap-4 md:grid-cols-3">
+
+            <div className="rounded-xl bg-[#F4EDE3] p-5">
+              <Crown
+                size={22}
+                className="text-[#B96B4B]"
+              />
+
+              <h3 className="mt-3 font-bold">
+                Main Admin
               </h3>
 
-              <p className="mt-4 text-xs leading-7 text-[#C6B5A9]">
-                Only Main Administrators can assign staff roles.
-                Administrator accounts are protected, and
-                staff sessions are revoked after a role change.
+              <p className="mt-3 text-xs leading-6 text-[#80756D]">
+                Full access to menus, orders,
+                reservations, tables, settings,
+                and staff management.
               </p>
-            </section>
+            </div>
 
-            <section className="rounded-2xl border border-[#E7D9CA] bg-[#FFFCF8] p-7">
-              <h3 className="font-serif text-2xl">
-                Role Permissions
+            <div className="rounded-xl bg-[#F4EDE3] p-5">
+              <ChefHat
+                size={22}
+                className="text-[#B96B4B]"
+              />
+
+              <h3 className="mt-3 font-bold">
+                Menu Editor
               </h3>
 
-              <div className="mt-6 space-y-5">
-                <RoleDescription
-                  icon={<Crown size={19} />}
-                  title="Main Admin"
-                  description="Full restaurant management and staff administration."
-                />
+              <p className="mt-3 text-xs leading-6 text-[#80756D]">
+                Can create and edit authorised menu
+                content. Cannot change prices,
+                publish dishes, or manage accounts.
+              </p>
+            </div>
 
-                <RoleDescription
-                  icon={<ChefHat size={19} />}
-                  title="Menu Editor"
-                  description="Manage dishes without changing prices or publishing settings."
-                />
+            <div className="rounded-xl bg-[#F4EDE3] p-5">
+              <UtensilsCrossed
+                size={22}
+                className="text-[#B96B4B]"
+              />
 
-                <RoleDescription
-                  icon={<UtensilsCrossed size={19} />}
-                  title="Waiter"
-                  description="View restaurant orders and mark preparing orders completed."
-                />
+              <h3 className="mt-3 font-bold">
+                Waiter
+              </h3>
 
-                <RoleDescription
-                  icon={<UserRound size={19} />}
-                  title="Customer"
-                  description="Make reservations and place food preorders."
-                />
-              </div>
-            </section>
-          </aside>
-        </div>
+              <p className="mt-3 text-xs leading-6 text-[#80756D]">
+                Can view restaurant orders and mark
+                eligible preparing orders as completed.
+                Cannot manage menu prices or staff.
+              </p>
+            </div>
+          </div>
 
-        <div className="mt-12 border-t border-[#E7D9CA] pt-8">
-          <Link
-            href="/admin"
-            className="inline-flex items-center gap-2 text-sm font-semibold text-[#B96B4B]"
-          >
-            <ArrowLeft size={18} />
-            Back to Admin Dashboard
-          </Link>
-        </div>
+          <div className="mt-6 flex items-start gap-3 text-sm text-[#80756D]">
+            <ShieldCheck
+              size={20}
+              className="shrink-0 text-[#B96B4B]"
+            />
+
+            <p className="leading-7">
+              These permissions must be enforced by
+              server-side APIs. Suspending an employee
+              revokes their current sessions and
+              prevents further sign-ins.
+            </p>
+          </div>
+        </section>
       </div>
-
-      {/* FOOTER */}
-
-      <footer className="bg-[#211A17] px-6 py-10 text-center text-[#E9DED2]">
-        <Link href="/" className="font-serif text-4xl">
-          Savoria
-          <span className="text-[#D99B74]">.</span>
-        </Link>
-
-        <p className="mt-5 text-xs text-[#BCAA9F]">
-          Beautiful food. Wonderful moments.
-        </p>
-
-        <p className="mt-7 text-xs text-[#9D9088]">
-          © {new Date().getFullYear()} Savoria.
-          All rights reserved.
-        </p>
-      </footer>
     </main>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  icon,
-}: {
-  label: string;
-  value: number;
-  icon: React.ReactNode;
-}) {
-  return (
-    <div className="rounded-2xl border border-[#E7D9CA] bg-[#FFFCF8] p-6">
-      <div className="flex items-center justify-between">
-        <p className="text-xs font-bold uppercase tracking-wider text-[#93867B]">
-          {label}
-        </p>
-
-        <span className="text-[#B96B4B]">{icon}</span>
-      </div>
-
-      <p className="mt-6 font-serif text-4xl">{value}</p>
-    </div>
-  );
-}
-
-function RoleDescription({
-  icon,
-  title,
-  description,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  description: string;
-}) {
-  return (
-    <div className="flex items-start gap-3">
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#F2E3D7] text-[#B96B4B]">
-        {icon}
-      </div>
-
-      <div>
-        <p className="text-sm font-bold">{title}</p>
-
-        <p className="mt-2 text-xs leading-6 text-[#80756D]">
-          {description}
-        </p>
-      </div>
-    </div>
   );
 }

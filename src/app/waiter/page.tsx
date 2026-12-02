@@ -254,7 +254,7 @@ export default function WaiterDashboardPage() {
     if (sessionLoading) return;
 
     if (!session) {
-      router.replace("/login");
+      router.replace("/staff/login");
       return;
     }
 
@@ -401,7 +401,7 @@ export default function WaiterDashboardPage() {
         );
       }
 
-      router.replace("/login");
+      router.replace("/staff/login");
       router.refresh();
     } catch (err) {
       setError(getError(err));

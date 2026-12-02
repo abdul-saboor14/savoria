@@ -116,7 +116,7 @@ export default function EditorDashboardPage() {
     if (sessionLoading) return;
 
     if (!session) {
-      router.replace("/admin/login");
+      router.replace("/staff/login");
       return;
     }
 
@@ -171,7 +171,7 @@ export default function EditorDashboardPage() {
         );
       }
 
-      router.replace("/admin/login");
+      router.replace("/staff/login");
       router.refresh();
     } catch (err) {
       setError(

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
+
 import {
   ArrowLeft,
   CalendarDays,
@@ -8,6 +9,8 @@ import {
   UserRound,
   UtensilsCrossed,
 } from "lucide-react";
+
+import LogoutButton from "@/components/LogoutButton";
 
 const accountLinks = [
   {
@@ -46,6 +49,8 @@ export default function AccountLayout({
         className="sticky top-0 z-40 border-b border-[#E7D9CA] bg-[#FFFCF8]"
       >
         <div className="mx-auto max-w-7xl px-4 py-4 md:px-8">
+          {/* TOP NAVIGATION */}
+
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F2E3D7] text-[#B96B4B]">
@@ -63,14 +68,24 @@ export default function AccountLayout({
               </div>
             </div>
 
-            <Link
-              href="/"
-              className="inline-flex items-center gap-2 rounded-lg border border-[#E7D9CA] px-4 py-2.5 text-xs font-semibold text-[#655A53] transition hover:border-[#B96B4B] hover:text-[#B96B4B]"
-            >
-              <ArrowLeft size={15} />
-              Restaurant Homepage
-            </Link>
+            {/* RIGHT SIDE ACTIONS */}
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Link
+                href="/"
+                className="inline-flex items-center gap-2 rounded-lg border border-[#E7D9CA] px-4 py-2.5 text-xs font-semibold text-[#655A53] transition hover:border-[#B96B4B] hover:text-[#B96B4B]"
+              >
+                <ArrowLeft size={15} />
+                Restaurant Homepage
+              </Link>
+
+              {/* CUSTOMER LOGOUT */}
+
+              <LogoutButton redirectTo="/login" />
+            </div>
           </div>
+
+          {/* ACCOUNT NAVIGATION LINKS */}
 
           <div className="mt-5 flex items-center gap-2 overflow-x-auto pb-1">
             {accountLinks.map((item) => {
@@ -99,7 +114,7 @@ export default function AccountLayout({
         </div>
       </nav>
 
-      {/* EXISTING ACCOUNT PAGES */}
+      {/* EXISTING CUSTOMER ACCOUNT PAGES */}
 
       {children}
     </div>

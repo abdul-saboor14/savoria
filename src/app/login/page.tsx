@@ -3,44 +3,23 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+
 import {
+  ArrowRight,
   Eye,
   EyeOff,
-  ArrowRight,
   LockKeyhole,
+  ShieldCheck,
 } from "lucide-react";
 
 import { authClient } from "@/lib/auth-client";
 
-type AccountRole =
-  | "admin"
-  | "menu_editor"
-  | "waiter"
-  | "user";
-
-const ROLE_DESTINATIONS: Record<AccountRole, string> = {
-  admin: "/admin",
-  menu_editor: "/editor",
-  waiter: "/waiter",
-  user: "/account/dashboard",
-};
-
-function isAccountRole(
-  role: unknown
-): role is AccountRole {
-  return (
-    role === "admin" ||
-    role === "menu_editor" ||
-    role === "waiter" ||
-    role === "user"
-  );
-}
-
-export default function LoginPage() {
+export default function CustomerLoginPage() {
   const router = useRouter();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+
   const [showPassword, setShowPassword] =
     useState(false);
 
@@ -54,29 +33,26 @@ export default function LoginPage() {
 
     if (loading) return;
 
-    setError("");
     setLoading(true);
+    setError("");
 
     try {
       // Authenticate using Better Auth.
 
-      const { error: authError } =
-        await authClient.signIn.email({
-          email: email.trim().toLowerCase(),
-          password,
-        });
+      const result = await authClient.signIn.email({
+        email: email.trim().toLowerCase(),
+        password,
+      });
 
-      if (authError) {
+      if (result.error) {
         setError(
-          authError.message ||
-            "Invalid email or password."
+          result.error.message ||
+            "Invalid email address or password."
         );
         return;
       }
 
-      // Verify the newly authenticated session.
-      // The destination must be based on the
-      // authenticated role, not user input.
+      // Check the authenticated account role.
 
       const sessionResult =
         await authClient.getSession();
@@ -85,42 +61,52 @@ export default function LoginPage() {
         sessionResult.error ||
         !sessionResult.data
       ) {
+        await authClient.signOut();
+
         setError(
-          "Unable to verify your session. Please try again."
+          "Unable to verify your account. Please try again."
         );
         return;
       }
 
       const role = sessionResult.data.user.role;
 
-      // Redirect customers and restaurant staff
-      // to their designated dashboards.
+      // ---------------------------------------------
+      // CUSTOMERS ONLY
+      // ---------------------------------------------
 
-      if (isAccountRole(role)) {
-        router.replace(
-          ROLE_DESTINATIONS[role]
-        );
-
+      if (role === "user" || role == null) {
+        router.replace("/account/dashboard");
         router.refresh();
         return;
       }
 
-      // Never guess permissions for unknown roles.
-      // End the newly created session instead.
+      // ---------------------------------------------
+      // REJECT ADMIN AND STAFF ACCOUNTS
+      // ---------------------------------------------
+      //
+      // A successful credential check may create
+      // a session. We must terminate that session
+      // when the account is not a customer.
+      // ---------------------------------------------
 
       const signOutResult =
         await authClient.signOut();
 
       if (signOutResult.error) {
         setError(
-          "This account has an unrecognised role. Please sign out and contact the restaurant administrator."
+          "This is not a customer account. Please sign out before using the management portal."
         );
         return;
       }
 
+      setPassword("");
+
       setError(
-        "This account does not have a recognised access role. Please contact the restaurant administrator."
+        "This account cannot sign in through the Customer Portal. Please use the Staff or Administrator login page."
       );
+
+      router.refresh();
     } catch {
       setError(
         "Unable to sign in. Please try again."
@@ -131,413 +117,247 @@ export default function LoginPage() {
   }
 
   return (
-    <main
-      style={{
-        minHeight: "100vh",
-        display: "grid",
-        gridTemplateColumns:
-          "repeat(auto-fit, minmax(min(100%, 320px), 1fr))",
-        background: "#F4EDE3",
-        color: "#211A17",
-        fontFamily: "Arial, sans-serif",
-      }}
-    >
-      {/* LEFT SIDE - RESTAURANT IMAGE */}
+    <main className="min-h-screen bg-[#F4EDE3] text-[#211A17]">
+      <div className="grid min-h-screen lg:grid-cols-2">
 
-      <section
-        className="login-visual"
-        style={{
-          position: "relative",
-          minHeight: 450,
-          backgroundImage:
-            "linear-gradient(rgba(18,12,9,0.38),rgba(18,12,9,0.75)),url('https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1400&q=85')",
-          backgroundSize: "cover",
-          backgroundPosition: "center",
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: "space-between",
-          padding: "45px clamp(25px,5vw,75px)",
-          color: "#FFFFFF",
-        }}
-      >
-        <Link
-          href="/"
+        {/* LEFT SIDE */}
+
+        <section
+          className="relative hidden min-h-screen flex-col justify-between p-12 text-white lg:flex xl:p-16"
           style={{
-            color: "#FFFFFF",
-            fontFamily: "Georgia, serif",
-            fontSize: 38,
-            fontWeight: 700,
-            textDecoration: "none",
+            backgroundImage:
+              "linear-gradient(180deg,rgba(18,12,9,.45),rgba(18,12,9,.85)),url('https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1400&q=85')",
+            backgroundSize: "cover",
+            backgroundPosition: "center",
           }}
         >
-          Savoria
-          <span style={{ color: "#D99B74" }}>
-            .
-          </span>
-        </Link>
-
-        <div style={{ maxWidth: 550 }}>
-          <p
-            style={{
-              fontSize: 12,
-              letterSpacing: 3,
-              color: "#EBC0A6",
-              marginBottom: 24,
-            }}
-          >
-            THE ART OF DINING WELL
-          </p>
-
-          <h1
-            style={{
-              fontFamily: "Georgia, serif",
-              fontSize: "clamp(42px, 5vw, 68px)",
-              lineHeight: 1.15,
-              fontWeight: 400,
-              marginBottom: 25,
-            }}
-          >
-            Welcome back
-            <br />
-            to something
-            <br />
-            <em style={{ color: "#D99B74" }}>
-              extraordinary.
-            </em>
-          </h1>
-
-          <p
-            style={{
-              maxWidth: 430,
-              lineHeight: 1.9,
-              color: "#E3D8D0",
-              fontSize: 15,
-            }}
-          >
-            Great food, beautiful moments, and your next
-            unforgettable dining experience await.
-          </p>
-        </div>
-
-        <p
-          style={{
-            fontSize: 12,
-            letterSpacing: 1,
-            color: "#CBBAB0",
-          }}
-        >
-          SAVORIA — A MOMENT WORTH SAVOURING
-        </p>
-      </section>
-
-      {/* RIGHT SIDE - LOGIN FORM */}
-
-      <section
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: "70px 25px",
-        }}
-      >
-        <div
-          style={{
-            width: "100%",
-            maxWidth: 445,
-          }}
-        >
-          <div
-            style={{
-              width: 56,
-              height: 56,
-              display: "grid",
-              placeItems: "center",
-              background: "#E9DACE",
-              color: "#B96B4B",
-              borderRadius: 13,
-              marginBottom: 30,
-            }}
-          >
-            <LockKeyhole size={27} />
-          </div>
-
-          <p
-            style={{
-              color: "#B96B4B",
-              letterSpacing: 3,
-              fontSize: 11,
-              fontWeight: 700,
-              marginBottom: 15,
-            }}
-          >
-            SAVORIA CUSTOMER PORTAL
-          </p>
-
-          <h2
-            style={{
-              fontFamily: "Georgia, serif",
-              fontSize: "clamp(38px, 5vw, 53px)",
-              fontWeight: 400,
-              marginBottom: 15,
-            }}
-          >
-            Sign In
-          </h2>
-
-          <p
-            style={{
-              color: "#80756D",
-              lineHeight: 1.8,
-              marginBottom: 35,
-            }}
-          >
-            Enter your credentials to access your
-            Savoria account.
-          </p>
-
-          <form onSubmit={handleSubmit}>
-            {/* EMAIL */}
-
-            <label
-              htmlFor="email"
-              style={labelStyle}
-            >
-              Email Address
-            </label>
-
-            <input
-              id="email"
-              type="email"
-              placeholder="you@example.com"
-              value={email}
-              onChange={(event) =>
-                setEmail(event.target.value)
-              }
-              autoComplete="email"
-              maxLength={254}
-              required
-              disabled={loading}
-              style={inputStyle}
-            />
-
-            {/* PASSWORD */}
-
-            <label
-              htmlFor="password"
-              style={labelStyle}
-            >
-              Password
-            </label>
-
-            <div
-              style={{
-                position: "relative",
-                marginBottom: 25,
-              }}
-            >
-              <input
-                id="password"
-                type={
-                  showPassword
-                    ? "text"
-                    : "password"
-                }
-                placeholder="Enter your password"
-                value={password}
-                onChange={(event) =>
-                  setPassword(
-                    event.target.value
-                  )
-                }
-                autoComplete="current-password"
-                required
-                disabled={loading}
-                style={{
-                  ...inputStyle,
-                  marginBottom: 0,
-                  paddingRight: 55,
-                }}
-              />
-
-              <button
-                type="button"
-                aria-label={
-                  showPassword
-                    ? "Hide password"
-                    : "Show password"
-                }
-                aria-pressed={showPassword}
-                disabled={loading}
-                onClick={() =>
-                  setShowPassword(
-                    (current) => !current
-                  )
-                }
-                style={{
-                  position: "absolute",
-                  right: 15,
-                  top: "50%",
-                  transform: "translateY(-50%)",
-                  border: "none",
-                  background: "transparent",
-                  color: "#B96B4B",
-                  cursor: "pointer",
-                  padding: 5,
-                  opacity: loading ? 0.5 : 1,
-                }}
-              >
-                {showPassword ? (
-                  <EyeOff size={20} />
-                ) : (
-                  <Eye size={20} />
-                )}
-              </button>
-            </div>
-
-            {/* ERROR MESSAGE */}
-
-            {error && (
-              <p
-                role="alert"
-                style={{
-                  color: "#A23C35",
-                  background: "#F8E3E1",
-                  padding: 14,
-                  borderRadius: 7,
-                  fontSize: 13,
-                  lineHeight: 1.6,
-                  marginBottom: 20,
-                }}
-              >
-                {error}
-              </p>
-            )}
-
-            {/* SUBMIT */}
-
-            <button
-              type="submit"
-              disabled={loading}
-              style={{
-                width: "100%",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 12,
-                padding: 17,
-                border: "none",
-                borderRadius: 7,
-                background: "#B96B4B",
-                color: "#FFFFFF",
-                fontWeight: 700,
-                fontSize: 14,
-                cursor: loading
-                  ? "wait"
-                  : "pointer",
-                opacity: loading ? 0.7 : 1,
-              }}
-            >
-              {loading
-                ? "Signing In..."
-                : "Sign In"}
-
-              {!loading && (
-                <ArrowRight size={18} />
-              )}
-            </button>
-          </form>
-
-          {/* REGISTRATION LINK */}
-
-          <p
-            style={{
-              textAlign: "center",
-              marginTop: 30,
-              color: "#80756D",
-              fontSize: 14,
-            }}
-          >
-            Don&apos;t have an account?{" "}
-            <Link
-              href="/register"
-              style={{
-                color: "#B96B4B",
-                fontWeight: 700,
-                textDecoration: "none",
-              }}
-            >
-              Create Account
-            </Link>
-          </p>
-
-          {/* STAFF PORTAL LINK */}
-
-          <p
-            style={{
-              textAlign: "center",
-              marginTop: 18,
-              color: "#80756D",
-              fontSize: 13,
-            }}
-          >
-            Restaurant staff?{" "}
-            <Link
-              href="/admin/login"
-              style={{
-                color: "#B96B4B",
-                fontWeight: 700,
-                textDecoration: "none",
-              }}
-            >
-              Staff Sign In
-            </Link>
-          </p>
-
-          {/* HOMEPAGE LINK */}
-
           <Link
             href="/"
-            style={{
-              display: "block",
-              textAlign: "center",
-              marginTop: 25,
-              color: "#80756D",
-              fontSize: 13,
-            }}
+            className="font-serif text-4xl font-bold"
           >
-            ← Back to Savoria Homepage
+            Savoria
+            <span className="text-[#D99B74]">.</span>
           </Link>
-        </div>
-      </section>
 
-      <style>{`
-        @media (max-width: 680px) {
-          .login-visual {
-            min-height: 300px !important;
-          }
-        }
-      `}</style>
+          <div className="max-w-xl">
+            <p className="mb-6 text-xs font-semibold uppercase tracking-[0.3em] text-[#E7B596]">
+              The Art of Dining Well
+            </p>
+
+            <h1 className="font-serif text-5xl leading-tight xl:text-7xl">
+              Welcome back
+              <br />
+              to something
+              <br />
+              <em className="text-[#D99B74]">
+                extraordinary.
+              </em>
+            </h1>
+
+            <p className="mt-8 max-w-md text-sm leading-8 text-[#E3D8D0]">
+              Great food, beautiful moments, and your
+              next unforgettable dining experience
+              await.
+            </p>
+          </div>
+
+          <p className="text-xs tracking-widest text-[#CBBAB0]">
+            SAVORIA — A MOMENT WORTH SAVOURING
+          </p>
+        </section>
+
+        {/* RIGHT SIDE */}
+
+        <section className="flex min-h-screen items-center justify-center px-6 py-16 sm:px-10">
+          <div className="w-full max-w-[445px]">
+
+            <Link
+              href="/"
+              className="mb-10 inline-block font-serif text-3xl font-bold lg:hidden"
+            >
+              Savoria
+              <span className="text-[#B96B4B]">.</span>
+            </Link>
+
+            <div className="mb-8 flex h-14 w-14 items-center justify-center rounded-xl bg-[#E9DACE] text-[#B96B4B]">
+              <LockKeyhole size={27} />
+            </div>
+
+            <p className="mb-4 text-xs font-bold uppercase tracking-[0.3em] text-[#B96B4B]">
+              Savoria Customer Portal
+            </p>
+
+            <h2 className="font-serif text-5xl">
+              Sign In
+            </h2>
+
+            <p className="mb-9 mt-5 text-sm leading-7 text-[#80756D]">
+              Welcome back to Savoria. Sign in to
+              manage your dining reservations and
+              restaurant orders.
+            </p>
+
+            {/* ERROR */}
+
+            {error && (
+              <div
+                role="alert"
+                className="mb-7 rounded-xl border border-red-200 bg-red-50 p-5 text-sm leading-7 text-red-700"
+              >
+                {error}
+              </div>
+            )}
+
+            {/* LOGIN FORM */}
+
+            <form
+              onSubmit={handleSubmit}
+              className="space-y-6"
+            >
+              <div>
+                <label
+                  htmlFor="customer-email"
+                  className="mb-3 block text-sm font-semibold"
+                >
+                  Email Address
+                </label>
+
+                <input
+                  id="customer-email"
+                  type="email"
+                  required
+                  maxLength={254}
+                  autoComplete="email"
+                  value={email}
+                  onChange={(event) =>
+                    setEmail(event.target.value)
+                  }
+                  disabled={loading}
+                  placeholder="you@example.com"
+                  className="w-full rounded-lg border border-[#D8CABC] bg-[#FFFCF7] px-4 py-4 text-sm outline-none transition focus:border-[#B96B4B] focus:ring-2 focus:ring-[#B96B4B]/20 disabled:opacity-60"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="customer-password"
+                  className="mb-3 block text-sm font-semibold"
+                >
+                  Password
+                </label>
+
+                <div className="relative">
+                  <input
+                    id="customer-password"
+                    type={
+                      showPassword
+                        ? "text"
+                        : "password"
+                    }
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(event) =>
+                      setPassword(event.target.value)
+                    }
+                    disabled={loading}
+                    placeholder="Enter your password"
+                    className="w-full rounded-lg border border-[#D8CABC] bg-[#FFFCF7] px-4 py-4 pr-14 text-sm outline-none transition focus:border-[#B96B4B] focus:ring-2 focus:ring-[#B96B4B]/20 disabled:opacity-60"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setShowPassword(
+                        (previous) => !previous
+                      )
+                    }
+                    disabled={loading}
+                    aria-label={
+                      showPassword
+                        ? "Hide password"
+                        : "Show password"
+                    }
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-[#B96B4B]"
+                  >
+                    {showPassword ? (
+                      <EyeOff size={20} />
+                    ) : (
+                      <Eye size={20} />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="flex w-full items-center justify-center gap-3 rounded-lg bg-[#B96B4B] px-6 py-4 text-sm font-bold text-white transition hover:bg-[#A65B3C] disabled:opacity-60"
+              >
+                {loading
+                  ? "Signing In..."
+                  : "Sign In as Customer"}
+
+                {!loading && (
+                  <ArrowRight size={19} />
+                )}
+              </button>
+            </form>
+
+            {/* REGISTRATION */}
+
+            <p className="mt-9 text-center text-sm text-[#80756D]">
+              Don&apos;t have an account?{" "}
+              <Link
+                href="/register"
+                className="font-bold text-[#B96B4B] hover:underline"
+              >
+                Create Account
+              </Link>
+            </p>
+
+            {/* STAFF LOGIN */}
+
+            <div className="mt-9 rounded-xl border border-[#E1D4C7] bg-[#EFE4D8] p-5">
+              <div className="flex items-start gap-3">
+                <ShieldCheck
+                  size={22}
+                  className="shrink-0 text-[#B96B4B]"
+                />
+
+                <div>
+                  <p className="text-sm font-semibold">
+                    Restaurant Management
+                  </p>
+
+                  <p className="mt-2 text-xs leading-6 text-[#80756D]">
+                    Main Administrators, Menu Editors
+                    and Waiters must sign in through
+                    the management portal.
+                  </p>
+
+                  <Link
+                    href="/admin/login"
+                    className="mt-4 inline-flex items-center gap-2 text-sm font-bold text-[#B96B4B] hover:underline"
+                  >
+                    Staff & Admin Login
+                    <ArrowRight size={17} />
+                  </Link>
+                </div>
+              </div>
+            </div>
+
+            {/* HOMEPAGE */}
+
+            <Link
+              href="/"
+              className="mt-8 block text-center text-sm text-[#80756D] hover:text-[#B96B4B]"
+            >
+              Back to Savoria Homepage
+            </Link>
+          </div>
+        </section>
+      </div>
     </main>
   );
 }
-
-const labelStyle: React.CSSProperties = {
-  display: "block",
-  fontSize: 13,
-  fontWeight: 700,
-  marginBottom: 10,
-  color: "#332820",
-};
-
-const inputStyle: React.CSSProperties = {
-  display: "block",
-  width: "100%",
-  padding: "15px 16px",
-  background: "#FFFCF7",
-  border: "1px solid #D8CABC",
-  borderRadius: 7,
-  marginBottom: 23,
-  color: "#211A17",
-  fontSize: 14,
-  outlineColor: "#B96B4B",
-};

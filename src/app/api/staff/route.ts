@@ -9,17 +9,19 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type AssignableRole = "user" | "menu_editor" | "waiter";
+type StaffRole = "menu_editor" | "waiter";
+type StaffAction = "suspend" | "reactivate";
 
-function errorResponse(message: string, status: number) {
-  return NextResponse.json(
-    { error: message },
-    {
-      status,
-      headers: {
-        "Cache-Control": "no-store",
-      },
-    }
-  );
+function respond(
+  data: Record<string, unknown>,
+  status = 200
+) {
+  return NextResponse.json(data, {
+    status,
+    headers: {
+      "Cache-Control": "no-store",
+    },
+  });
 }
 
 async function getAdminSession() {
@@ -44,48 +46,59 @@ function isAssignableRole(
   );
 }
 
-function roleLabel(role: AssignableRole): string {
-  switch (role) {
-    case "menu_editor":
-      return "Menu Editor";
-    case "waiter":
-      return "Waiter";
-    default:
-      return "Customer";
-  }
+function isStaffRole(value: unknown): value is StaffRole {
+  return value === "menu_editor" || value === "waiter";
 }
 
-function getErrorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
+function isStaffAction(
+  value: unknown
+): value is StaffAction {
+  return value === "suspend" || value === "reactivate";
+}
 
-  return "Unknown error";
+async function findAccountByEmail(email: string) {
+  const result = await db.execute(sql`
+    SELECT
+      id,
+      name,
+      email,
+      role,
+      banned
+    FROM "user"
+    WHERE LOWER(email) = ${email}
+    LIMIT 1
+  `);
+
+  return result.rows[0] ?? null;
+}
+
+async function findAccountById(id: string) {
+  const result = await db.execute(sql`
+    SELECT
+      id,
+      name,
+      email,
+      role,
+      banned
+    FROM "user"
+    WHERE id = ${id}
+    LIMIT 1
+  `);
+
+  return result.rows[0] ?? null;
 }
 
 // =====================================================
-// GET — LIST RESTAURANT STAFF
-// =====================================================
-//
-// Main Admin only.
-//
-// Returns:
-// - Main Administrators
-// - Menu Editors
-// - Waiters
-//
-// Customer accounts are not included in the staff list.
-// An administrator can assign a staff role using the
-// customer's registered email address.
+// GET — STAFF DIRECTORY
 // =====================================================
 
 export async function GET() {
   try {
-    const session = await getAdminSession();
+    const admin = await getAdminSession();
 
-    if (!session) {
-      return errorResponse(
-        "Main Administrator access required.",
+    if (!admin) {
+      return respond(
+        { error: "Main Administrator access required." },
         403
       );
     }
@@ -97,97 +110,76 @@ export async function GET() {
         email,
         role,
         email_verified,
+        banned,
+        ban_reason,
         created_at
-
       FROM "user"
-
       WHERE role IN (
         'admin',
         'menu_editor',
         'waiter'
       )
-
       ORDER BY
         CASE role
           WHEN 'admin' THEN 0
           WHEN 'menu_editor' THEN 1
-          WHEN 'waiter' THEN 2
-          ELSE 3
+          ELSE 2
         END,
         created_at DESC
     `);
 
     const staff = result.rows;
 
-    return NextResponse.json(
-      {
-        staff,
-
-        statistics: {
-          total: staff.length,
-
-          admins: staff.filter(
-            (person) => person.role === "admin"
-          ).length,
-
-          editors: staff.filter(
-            (person) => person.role === "menu_editor"
-          ).length,
-
-          waiters: staff.filter(
-            (person) => person.role === "waiter"
-          ).length,
-        },
+    return respond({
+      staff,
+      statistics: {
+        total: staff.length,
+        admins: staff.filter(
+          (person) => person.role === "admin"
+        ).length,
+        editors: staff.filter(
+          (person) => person.role === "menu_editor"
+        ).length,
+        waiters: staff.filter(
+          (person) => person.role === "waiter"
+        ).length,
+        suspended: staff.filter(
+          (person) => person.banned === true
+        ).length,
       },
-      {
-        headers: {
-          "Cache-Control": "no-store",
-        },
-      }
-    );
-  } catch (error) {
-    console.error(
-      "Staff retrieval failed:",
-      error
-    );
+    });
+  } catch {
+    console.error("Staff directory retrieval failed.");
 
-    return errorResponse(
-      "Unable to retrieve staff accounts.",
+    return respond(
+      { error: "Unable to retrieve staff accounts." },
       500
     );
   }
 }
 
 // =====================================================
-// PATCH — ASSIGN OR CHANGE STAFF ROLE
+// PATCH — CHANGE STAFF ROLE
 // =====================================================
 //
+// Compatible with the existing Staff Management UI.
+//
 // Main Admin only.
+// Administrator accounts cannot be modified.
 //
-// Supported changes:
-//
-// Customer -> Menu Editor
-// Customer -> Waiter
-//
-// Menu Editor -> Waiter
-// Waiter -> Menu Editor
-//
-// Menu Editor -> Customer
-// Waiter -> Customer
-//
-// Administrator accounts are protected.
-//
-// A registered account is required before assigning
-// a staff role.
+// Supported:
+// menu_editor -> waiter
+// waiter -> menu_editor
+// staff -> user (existing removal behaviour)
 // =====================================================
 
 export async function PATCH(request: NextRequest) {
   try {
-    const session = await getAdminSession();
+    const admin = await getAdminSession();
 
-    if (!session) {
-      return errorResponse(
-        "Main Administrator access required.",
+    if (!admin) {
+      return respond(
+        { error: "Main Administrator access required." },
         403
       );
     }
@@ -197,8 +189,8 @@ export async function PATCH(request: NextRequest) {
     try {
       body = await request.json();
     } catch {
-      return errorResponse(
-        "Invalid JSON request.",
+      return respond(
+        { error: "Invalid JSON request." },
         400
       );
     }
@@ -208,220 +200,256 @@ export async function PATCH(request: NextRequest) {
       body === null ||
       Array.isArray(body)
     ) {
-      return errorResponse(
-        "Invalid staff update request.",
+      return respond(
+        { error: "Invalid request." },
         400
       );
     }
 
     const input = body as Record<string, unknown>;
 
-    const email = input.email;
-    const nextRole = input.role;
-
-    // ---------------------------------------------
-    // VALIDATE ACCOUNT EMAIL
-    // ---------------------------------------------
-
     if (
-      typeof email !== "string" ||
-      email.trim().length < 3 ||
-      email.trim().length > 254 ||
+      typeof input.email !== "string" ||
+      input.email.trim().length > 254 ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
-        email.trim()
+        input.email.trim()
       )
     ) {
-      return errorResponse(
-        "A valid registered account email is required.",
+      return respond(
+        { error: "Valid account email required." },
         400
       );
     }
 
-    // ---------------------------------------------
-    // VALIDATE ASSIGNABLE ROLE
-    // ---------------------------------------------
-
-    if (!isAssignableRole(nextRole)) {
-      return errorResponse(
-        "Only Customer, Menu Editor, and Waiter roles can be assigned here.",
+    if (!isAssignableRole(input.role)) {
+      return respond(
+        { error: "Invalid staff role." },
         400
       );
     }
 
-    const cleanEmail = email.trim().toLowerCase();
+    const email = input.email.trim().toLowerCase();
+    const nextRole = input.role;
 
-    // ---------------------------------------------
-    // FIND EXISTING USER
-    // ---------------------------------------------
+    const target = await findAccountByEmail(email);
 
-    const userResult = await db.execute(sql`
-      SELECT
-        id,
-        name,
-        email,
-        role
-
-      FROM "user"
-
-      WHERE LOWER(email) = ${cleanEmail}
-
-      LIMIT 1
-    `);
-
-    if (userResult.rows.length === 0) {
-      return errorResponse(
-        "No Savoria account exists with this email. The person must register before you can assign a staff role.",
+    if (!target) {
+      return respond(
+        { error: "Account not found." },
         404
       );
     }
 
-    const target = userResult.rows[0];
-
-    const targetId = String(target.id);
-
-    // ---------------------------------------------
-    // PROTECT CURRENT ADMINISTRATOR
-    // ---------------------------------------------
-
-    if (targetId === session.user.id) {
-      return errorResponse(
-        "You cannot modify your own administrator role.",
-        403
-      );
-    }
-
-    // ---------------------------------------------
-    // PROTECT ALL ADMINISTRATOR ACCOUNTS
-    // ---------------------------------------------
-
-    const currentRole =
-      target.role ?? "user";
+    const userId = String(target.id);
+    const currentRole = target.role ?? "user";
 
     if (
-      currentRole !== "user" &&
-      currentRole !== "menu_editor" &&
-      currentRole !== "waiter"
+      userId === admin.user.id ||
+      currentRole === "admin"
     ) {
-      return errorResponse(
-        "This account has a protected role and cannot be modified here.",
+      return respond(
+        { error: "Administrator accounts are protected." },
         403
       );
     }
 
-    // ---------------------------------------------
-    // NO CHANGE REQUIRED
-    // ---------------------------------------------
-
-    if (currentRole === nextRole) {
-      return NextResponse.json({
-        message:
-          "This account already has the selected role.",
-
-        user: {
-          id: targetId,
-          name: target.name,
-          email: target.email,
-          role: currentRole,
-        },
-      });
+    if (!isAssignableRole(currentRole)) {
+      return respond(
+        { error: "This account has a protected role." },
+        403
+      );
     }
 
-    // ---------------------------------------------
-    // CHANGE ROLE USING BETTER AUTH
-    // ---------------------------------------------
-    //
-    // Better Auth enforces its own role-management
-    // permissions.
-    //
-    // Only an authenticated Main Admin can reach
-    // this operation.
-    // ---------------------------------------------
+    if (currentRole === nextRole) {
+      return respond({
+        message: "Account already has this role.",
+      });
+    }
 
     await auth.api.setRole({
       body: {
-        userId: targetId,
+        userId,
         role: nextRole,
       },
-
       headers: await headers(),
     });
 
-    // ---------------------------------------------
-    // REVOKE THE TARGET USER'S ACTIVE SESSIONS
-    // ---------------------------------------------
-    //
-    // A user must sign in again after a role change.
-    //
-    // If revocation fails, the API reports that the
-    // role may already have changed. It must not
-    // falsely report a complete success.
-    // ---------------------------------------------
-
     try {
       await auth.api.revokeUserSessions({
-        body: {
-          userId: targetId,
-        },
-
+        body: { userId },
         headers: await headers(),
       });
-    } catch (revokeError) {
-      console.error(
-        "Staff role changed but session revocation failed:",
-        revokeError
-      );
+    } catch {
+      console.error("Role changed; session revocation failed.");
 
-      return NextResponse.json(
+      return respond(
         {
           error:
-            "The staff role was updated, but existing sessions could not be revoked. Review this account before continuing.",
-
+            "The role changed, but session revocation failed. Review the account immediately.",
           roleChanged: true,
         },
-        {
-          status: 500,
-          headers: {
-            "Cache-Control": "no-store",
-          },
-        }
+        500
       );
     }
 
-    // ---------------------------------------------
-    // RETURN SUCCESS
-    // ---------------------------------------------
+    return respond({
+      message:
+        nextRole === "user"
+          ? "Staff role removed. Account converted to Customer."
+          : "Staff role updated successfully.",
+    });
+  } catch {
+    console.error("Staff role update failed.");
 
-    const roleName = roleLabel(nextRole);
+    return respond(
+      { error: "Unable to update staff role." },
+      500
+    );
+  }
+}
 
-    return NextResponse.json(
-      {
-        message:
-          nextRole === "user"
-            ? "Staff access removed successfully. The account is now a Customer."
-            : `${roleName} role assigned successfully.`,
+// =====================================================
+// POST — SUSPEND OR REACTIVATE STAFF
+// =====================================================
+//
+// Body:
+// {
+//   "userId": "...",
+//   "action": "suspend" | "reactivate"
+// }
+//
+// Only Main Admin may perform this action.
+//
+// Suspended users cannot sign in.
+// Better Auth revokes their current sessions.
+//
+// No permanent account deletion occurs.
+// =====================================================
 
-        user: {
-          id: targetId,
-          name: target.name,
-          email: target.email,
-          role: nextRole,
-        },
-      },
-      {
-        headers: {
-          "Cache-Control": "no-store",
-        },
+export async function POST(request: NextRequest) {
+  try {
+    const admin = await getAdminSession();
+
+    if (!admin) {
+      return respond(
+        { error: "Main Administrator access required." },
+        403
+      );
+    }
+
+    let body: unknown;
+
+    try {
+      body = await request.json();
+    } catch {
+      return respond(
+        { error: "Invalid JSON request." },
+        400
+      );
+    }
+
+    if (
+      typeof body !== "object" ||
+      body === null ||
+      Array.isArray(body)
+    ) {
+      return respond(
+        { error: "Invalid request." },
+        400
+      );
+    }
+
+    const input = body as Record<string, unknown>;
+
+    if (
+      typeof input.userId !== "string" ||
+      !input.userId.trim() ||
+      input.userId.length > 256
+    ) {
+      return respond(
+        { error: "Valid staff ID required." },
+        400
+      );
+    }
+
+    if (!isStaffAction(input.action)) {
+      return respond(
+        { error: "Invalid account action." },
+        400
+      );
+    }
+
+    const userId = input.userId;
+    const action = input.action;
+
+    const target = await findAccountById(userId);
+
+    if (!target) {
+      return respond(
+        { error: "Staff account not found." },
+        404
+      );
+    }
+
+    // Protect the Main Admin and all administrator
+    // accounts from suspension via this endpoint.
+
+    if (
+      userId === admin.user.id ||
+      !isStaffRole(target.role)
+    ) {
+      return respond(
+        { error: "This account cannot be modified." },
+        403
+      );
+    }
+
+    const alreadySuspended = target.banned === true;
+
+    if (action === "suspend") {
+      if (alreadySuspended) {
+        return respond({
+          message: "Staff account is already suspended.",
+        });
       }
-    );
-  } catch (error) {
-    console.error(
-      "Staff role update failed:",
-      getErrorMessage(error),
-      error
-    );
 
-    return errorResponse(
-      "Unable to update the staff member's role.",
+      await auth.api.banUser({
+        body: {
+          userId,
+          banReason: "Suspended by Main Administrator",
+        },
+        headers: await headers(),
+      });
+
+      return respond({
+        message:
+          "Staff account suspended. Existing sessions have been revoked.",
+      });
+    }
+
+    if (!alreadySuspended) {
+      return respond({
+        message: "Staff account is already active.",
+      });
+    }
+
+    await auth.api.unbanUser({
+      body: { userId },
+      headers: await headers(),
+    });
+
+    return respond({
+      message:
+        "Staff account reactivated successfully.",
+    });
+  } catch {
+    console.error("Staff account status update failed.");
+
+    return respond(
+      {
+        error:
+          "Unable to change staff account status.",
+      },
       500
     );
   }

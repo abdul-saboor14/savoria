@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 
 import { auth } from "@/lib/auth";
+import LogoutButton from "@/components/LogoutButton";
 
 export const dynamic = "force-dynamic";
 
@@ -84,8 +85,15 @@ const dashboardSections: DashboardSection[] = [
 ];
 
 export default async function AdminDashboardPage() {
-  // Authenticate on the server before rendering
-  // any administrative dashboard content.
+  // =================================================
+  // SERVER-SIDE AUTHENTICATION
+  // =================================================
+  //
+  // Only authenticated Main Administrators may
+  // access this dashboard.
+  //
+  // Do not rely on hiding navigation links alone.
+  // =================================================
 
   const session = await auth.api.getSession({
     headers: await headers(),
@@ -113,7 +121,9 @@ export default async function AdminDashboardPage() {
 
   return (
     <main className="min-h-screen bg-[#F4EDE3] text-[#211A17]">
-      {/* HEADER */}
+      {/* ============================================
+          HEADER
+      ============================================ */}
 
       <header className="border-b border-white/10 bg-[#211A17] text-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-5 px-6 py-6">
@@ -139,16 +149,23 @@ export default async function AdminDashboardPage() {
             </Link>
 
             <Link
-              href="/account"
-              className="rounded-lg border border-[#B96B4B] px-4 py-2.5 text-sm font-semibold transition hover:bg-[#B96B4B]"
+              href="/admin/settings"
+              className="inline-flex items-center gap-2 rounded-lg border border-[#B96B4B] px-4 py-2.5 text-sm font-semibold transition hover:bg-[#B96B4B]"
             >
-              My Account
+              <Settings size={17} />
+              Settings
             </Link>
+
+            {/* MAIN ADMIN LOGOUT */}
+
+            <LogoutButton redirectTo="/admin/login" />
           </div>
         </div>
       </header>
 
-      {/* DASHBOARD HERO */}
+      {/* ============================================
+          DASHBOARD HERO
+      ============================================ */}
 
       <section className="relative overflow-hidden bg-[#30231E] px-6 py-16 text-white md:py-20">
         <div className="pointer-events-none absolute -right-24 -top-40 h-96 w-96 rounded-full border border-[#B96B4B]/20" />
@@ -192,7 +209,9 @@ export default async function AdminDashboardPage() {
         </div>
       </section>
 
-      {/* DASHBOARD CONTENT */}
+      {/* ============================================
+          DASHBOARD CONTENT
+      ============================================ */}
 
       <div className="mx-auto max-w-7xl px-5 py-12 md:px-8 md:py-16">
         <div className="mb-10 flex flex-wrap items-end justify-between gap-5">
@@ -257,7 +276,9 @@ export default async function AdminDashboardPage() {
           })}
         </div>
 
-        {/* QUICK ACCESS */}
+        {/* ============================================
+            QUICK ACCESS
+        ============================================ */}
 
         <section className="mt-12 overflow-hidden rounded-2xl bg-[#211A17] text-[#F4EDE3]">
           <div className="grid gap-8 p-8 md:grid-cols-[1fr_auto] md:items-center md:p-12">
@@ -296,7 +317,9 @@ export default async function AdminDashboardPage() {
           </div>
         </section>
 
-        {/* SECURITY NOTE */}
+        {/* ============================================
+            SECURITY NOTE
+        ============================================ */}
 
         <section className="mt-12 rounded-2xl border border-[#E6D8CB] bg-[#FFFCF8] p-8">
           <div className="flex items-start gap-4">
@@ -321,7 +344,9 @@ export default async function AdminDashboardPage() {
           </div>
         </section>
 
-        {/* FOOTER NAVIGATION */}
+        {/* ============================================
+            FOOTER NAVIGATION
+        ============================================ */}
 
         <div className="mt-12 flex flex-wrap items-center justify-between gap-5 border-t border-[#E7D9CA] pt-8">
           <Link
@@ -341,7 +366,9 @@ export default async function AdminDashboardPage() {
         </div>
       </div>
 
-      {/* FOOTER */}
+      {/* ============================================
+          FOOTER
+      ============================================ */}
 
       <footer className="bg-[#211A17] px-6 py-10 text-center text-[#E9DED2]">
         <Link href="/" className="font-serif text-4xl">

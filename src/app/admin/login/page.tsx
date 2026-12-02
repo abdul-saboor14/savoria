@@ -1,46 +1,66 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import {
+  useState,
+  type FormEvent,
+} from "react";
+
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 
 import {
+  ArrowLeft,
+  ArrowRight,
   Eye,
   EyeOff,
-  ShieldCheck,
-  ArrowRight,
-  LockKeyhole,
-  ArrowLeft,
   Loader2,
+  LockKeyhole,
+  ShieldCheck,
+  Users,
 } from "lucide-react";
 
 import { authClient } from "@/lib/auth-client";
 
-type StaffRole = "admin" | "menu_editor" | "waiter";
-
-const STAFF_ROUTES: Record<StaffRole, string> = {
-  admin: "/admin",
-  menu_editor: "/editor",
-  waiter: "/waiter",
-};
+type LoginMode = "admin" | "staff";
+type StaffRole = "menu_editor" | "waiter";
 
 function isStaffRole(role: unknown): role is StaffRole {
-  return (
-    role === "admin" ||
-    role === "menu_editor" ||
-    role === "waiter"
-  );
+  return role === "menu_editor" || role === "waiter";
 }
 
-export default function StaffLoginPage() {
+export default function ManagementLoginPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+
+  const initialMode: LoginMode =
+    searchParams.get("tab") === "staff"
+      ? "staff"
+      : "admin";
+
+  const [mode, setMode] = useState<LoginMode>(initialMode);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
 
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  function switchMode(nextMode: LoginMode) {
+    if (loading) return;
+
+    setMode(nextMode);
+    setPassword("");
+    setShowPassword(false);
+    setError("");
+
+    router.replace(
+      nextMode === "staff"
+        ? "/admin/login?tab=staff"
+        : "/admin/login",
+      { scroll: false }
+    );
+  }
 
   async function handleLogin(
     event: FormEvent<HTMLFormElement>
@@ -53,8 +73,6 @@ export default function StaffLoginPage() {
     setError("");
 
     try {
-      // Authenticate using Better Auth.
-
       const result = await authClient.signIn.email({
         email: email.trim().toLowerCase(),
         password,
@@ -68,8 +86,6 @@ export default function StaffLoginPage() {
         return;
       }
 
-      // Verify the newly authenticated session.
-
       const sessionResult = await authClient.getSession();
 
       if (
@@ -77,63 +93,104 @@ export default function StaffLoginPage() {
         !sessionResult.data
       ) {
         setError(
-          "Could not verify your session. Please try again."
+          "Unable to verify your account. Please try again."
         );
         return;
       }
 
       const role = sessionResult.data.user.role;
 
-      // Redirect staff to their authorised dashboard.
+      // Main Administrator login:
+      // only the admin role is accepted.
 
-      if (isStaffRole(role)) {
-        router.replace(STAFF_ROUTES[role]);
+      if (mode === "admin" && role === "admin") {
+        router.replace("/admin");
         router.refresh();
         return;
       }
 
-      // Customer accounts cannot use this staff portal.
-      // Sign out the session created by this attempt.
+      // Staff login:
+      // menu editors and waiters are sent to
+      // their own restricted dashboards.
+
+      if (mode === "staff" && isStaffRole(role)) {
+        router.replace(
+          role === "menu_editor"
+            ? "/editor"
+            : "/waiter"
+        );
+
+        router.refresh();
+        return;
+      }
+
+      // The account was authenticated but its role
+      // does not match the selected login mode.
+      //
+      // End the newly authenticated session so
+      // credentials alone cannot grant staff access.
 
       const signOutResult = await authClient.signOut();
 
       if (signOutResult.error) {
         setError(
-          "This account does not have staff access. Please sign out before using the customer portal."
+          "The selected login portal does not match this account. Please sign out before trying again."
         );
         return;
       }
 
-      setError(
-        "This account does not have staff access. Please use Customer Sign In."
-      );
+      if (role === "user") {
+        setError(
+          "Customer accounts cannot use this portal. Please use Customer Sign In."
+        );
+        return;
+      }
+
+      if (mode === "admin") {
+        setError(
+          "This portal is reserved for the Main Administrator. Staff members must use the Staff tab."
+        );
+      } else {
+        setError(
+          "This portal is reserved for Menu Editors and Waiters. The Main Administrator must use the Admin tab."
+        );
+      }
     } catch {
       setError(
-        "Something went wrong. Please try again."
+        "Unable to sign in. Please try again."
       );
     } finally {
       setLoading(false);
     }
   }
 
+  const isAdminMode = mode === "admin";
+
+  const inputClass =
+    "w-full rounded-lg border border-[#D8CABC] " +
+    "bg-[#FFFCF7] px-4 py-4 text-sm text-[#211A17] " +
+    "outline-none transition focus:border-[#B96B4B] " +
+    "focus:ring-2 focus:ring-[#B96B4B]/20 " +
+    "disabled:opacity-60";
+
   return (
     <main className="min-h-screen bg-[#F4EDE3] text-[#211A17]">
       <div className="grid min-h-screen lg:grid-cols-2">
 
-        {/* LEFT — RESTAURANT VISUAL */}
+        {/* LEFT — BRANDING */}
 
         <section
           className="relative hidden min-h-screen flex-col justify-between bg-[#211A17] p-12 text-white lg:flex xl:p-16"
           style={{
             backgroundImage:
-              "linear-gradient(180deg,rgba(22,15,12,.55),rgba(22,15,12,.88)),url('https://images.unsplash.com/photo-1414235077428-338989a2e8c0?auto=format&fit=crop&w=1400&q=85')",
+              "linear-gradient(180deg,rgba(22,15,12,.55),rgba(22,15,12,.9)),url('https://images.unsplash.com/photo-1414235077428-338989a2e8c0?auto=format&fit=crop&w=1400&q=85')",
             backgroundSize: "cover",
             backgroundPosition: "center",
           }}
         >
           <Link
             href="/"
-            className="font-serif text-4xl font-bold tracking-tight"
+            className="font-serif text-4xl font-bold"
           >
             Savoria
             <span className="text-[#D99B74]">.</span>
@@ -156,8 +213,8 @@ export default function StaffLoginPage() {
 
             <p className="mt-8 max-w-md text-sm leading-8 text-[#E0CFC4]">
               Welcome to the Savoria management suite.
-              Manage your restaurant with care, precision,
-              and confidence.
+              Every memorable dining experience
+              starts with a dedicated team.
             </p>
           </div>
 
@@ -166,73 +223,124 @@ export default function StaffLoginPage() {
               size={18}
               className="text-[#D99B74]"
             />
-            SECURE STAFF ACCESS
+            AUTHORISED PERSONNEL ONLY
           </div>
         </section>
 
-        {/* RIGHT — STAFF LOGIN */}
+        {/* RIGHT — AUTHENTICATION */}
 
-        <section className="flex min-h-screen items-center justify-center px-6 py-16 sm:px-10">
+        <section className="flex min-h-screen items-center justify-center px-6 py-12 sm:px-10">
           <div className="w-full max-w-[440px]">
 
             <Link
               href="/"
-              className="mb-12 inline-flex items-center gap-2 text-sm text-[#80756D] transition hover:text-[#B96B4B]"
+              className="mb-9 inline-flex items-center gap-2 text-sm text-[#80756D] transition hover:text-[#B96B4B]"
             >
               <ArrowLeft size={17} />
               Back to Savoria
             </Link>
 
             <div className="mb-8 flex h-14 w-14 items-center justify-center rounded-xl bg-[#E8D7C9] text-[#B96B4B]">
-              <LockKeyhole size={27} />
+              {isAdminMode ? (
+                <ShieldCheck size={28} />
+              ) : (
+                <Users size={28} />
+              )}
             </div>
 
-            <p className="mb-4 text-[11px] font-bold uppercase tracking-[0.3em] text-[#B96B4B]">
-              Authorised Personnel Only
+            <p className="mb-3 text-[11px] font-bold uppercase tracking-[0.3em] text-[#B96B4B]">
+              Savoria Management
             </p>
 
-            <h2 className="font-serif text-5xl">
-              Staff Sign In
-            </h2>
+            <h1 className="font-serif text-4xl sm:text-5xl">
+              {isAdminMode
+                ? "Admin Sign In"
+                : "Staff Sign In"}
+            </h1>
 
-            <p className="mb-10 mt-5 text-sm leading-7 text-[#80756D]">
-              Enter your staff credentials to access
-              the Savoria management system.
+            <p className="mt-4 text-sm leading-7 text-[#80756D]">
+              {isAdminMode
+                ? "Sign in to manage restaurant operations, accounts, menus, and reservations."
+                : "Sign in with your administrator-provided staff credentials."}
             </p>
 
-            <form onSubmit={handleLogin}>
+            {/* LOGIN TABS */}
 
-              {/* EMAIL */}
+            <div
+              role="tablist"
+              aria-label="Management login type"
+              className="mt-8 grid grid-cols-2 gap-2 rounded-xl border border-[#E1D4C7] bg-[#EDE1D5] p-1.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isAdminMode}
+                onClick={() => switchMode("admin")}
+                disabled={loading}
+                className={`flex items-center justify-center gap-2 rounded-lg px-3 py-3.5 text-sm font-bold transition ${
+                  isAdminMode
+                    ? "bg-[#211A17] text-white shadow-sm"
+                    : "text-[#80756D] hover:bg-white/60"
+                }`}
+              >
+                <ShieldCheck size={18} />
+                Main Admin
+              </button>
 
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!isAdminMode}
+                onClick={() => switchMode("staff")}
+                disabled={loading}
+                className={`flex items-center justify-center gap-2 rounded-lg px-3 py-3.5 text-sm font-bold transition ${
+                  !isAdminMode
+                    ? "bg-[#211A17] text-white shadow-sm"
+                    : "text-[#80756D] hover:bg-white/60"
+                }`}
+              >
+                <Users size={18} />
+                Staff
+              </button>
+            </div>
+
+            {/* LOGIN FORM */}
+
+            <form
+              onSubmit={handleLogin}
+              className="mt-8"
+            >
               <div className="mb-6">
                 <label
-                  htmlFor="staff-email"
+                  htmlFor="management-email"
                   className="mb-3 block text-sm font-semibold"
                 >
                   Email Address
                 </label>
 
                 <input
-                  id="staff-email"
+                  id="management-email"
                   type="email"
                   value={email}
                   onChange={(event) =>
                     setEmail(event.target.value)
                   }
-                  placeholder="staff@example.com"
+                  placeholder={
+                    isAdminMode
+                      ? "Administrator email"
+                      : "Staff email"
+                  }
                   autoComplete="email"
                   maxLength={254}
                   required
                   disabled={loading}
-                  className="w-full rounded-lg border border-[#D8CABC] bg-[#FFFCF7] px-4 py-4 text-sm text-[#211A17] outline-none transition focus:border-[#B96B4B] focus:ring-2 focus:ring-[#B96B4B]/20 disabled:opacity-60"
+                  className={inputClass}
                 />
               </div>
 
-              {/* PASSWORD */}
-
               <div className="mb-7">
                 <label
-                  htmlFor="staff-password"
+                  htmlFor="management-password"
                   className="mb-3 block text-sm font-semibold"
                 >
                   Password
@@ -240,9 +348,11 @@ export default function StaffLoginPage() {
 
                 <div className="relative">
                   <input
-                    id="staff-password"
+                    id="management-password"
                     type={
-                      showPassword ? "text" : "password"
+                      showPassword
+                        ? "text"
+                        : "password"
                     }
                     value={password}
                     onChange={(event) =>
@@ -252,7 +362,7 @@ export default function StaffLoginPage() {
                     autoComplete="current-password"
                     required
                     disabled={loading}
-                    className="w-full rounded-lg border border-[#D8CABC] bg-[#FFFCF7] px-4 py-4 pr-14 text-sm text-[#211A17] outline-none transition focus:border-[#B96B4B] focus:ring-2 focus:ring-[#B96B4B]/20 disabled:opacity-60"
+                    className={`${inputClass} pr-14`}
                   />
 
                   <button
@@ -280,12 +390,12 @@ export default function StaffLoginPage() {
                 </div>
               </div>
 
-              {/* ERROR MESSAGE */}
+              {/* ERRORS */}
 
               {error && (
                 <div
                   role="alert"
-                  className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-4 text-sm leading-6 text-red-700"
+                  className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm leading-6 text-red-700"
                 >
                   {error}
                 </div>
@@ -296,7 +406,7 @@ export default function StaffLoginPage() {
               <button
                 type="submit"
                 disabled={loading}
-                className="flex w-full items-center justify-center gap-3 rounded-lg bg-[#B96B4B] px-6 py-4 text-sm font-bold text-white transition hover:bg-[#A65B3C] disabled:cursor-wait disabled:opacity-60"
+                className="flex w-full items-center justify-center gap-3 rounded-lg bg-[#B96B4B] px-6 py-4 text-sm font-bold text-white transition hover:bg-[#A65B3C] disabled:opacity-60"
               >
                 {loading ? (
                   <>
@@ -308,35 +418,39 @@ export default function StaffLoginPage() {
                   </>
                 ) : (
                   <>
-                    Access Management Portal
+                    {isAdminMode
+                      ? "Access Admin Dashboard"
+                      : "Access Staff Dashboard"}
                     <ArrowRight size={19} />
                   </>
                 )}
               </button>
             </form>
 
-            {/* SECURITY NOTICE */}
+            {/* ACCESS INFORMATION */}
 
             <div className="mt-9 flex items-start gap-3 rounded-xl border border-[#E1D4C7] bg-[#EFE4D8] p-5">
-              <ShieldCheck
+              <LockKeyhole
                 size={22}
                 className="shrink-0 text-[#B96B4B]"
               />
 
               <div>
                 <p className="text-sm font-semibold">
-                  Protected Staff Portal
+                  {isAdminMode
+                    ? "Main Administrator Access"
+                    : "Restricted Staff Access"}
                 </p>
 
                 <p className="mt-2 text-xs leading-6 text-[#80756D]">
-                  Staff access is restricted by account role.
-                  Main Admin, Menu Editor, and Waiter accounts
-                  are directed to their respective dashboards.
+                  {isAdminMode
+                    ? "Only the Main Administrator account can use this login mode."
+                    : "Menu Editors and Waiters are granted only their assigned permissions. Staff accounts are managed by the Main Administrator."}
                 </p>
               </div>
             </div>
 
-            {/* CUSTOMER LOGIN LINK */}
+            {/* CUSTOMER ACCESS */}
 
             <p className="mt-8 text-center text-xs text-[#80756D]">
               Dining with us?{" "}
@@ -345,6 +459,16 @@ export default function StaffLoginPage() {
                 className="font-bold text-[#B96B4B] hover:underline"
               >
                 Customer Sign In
+              </Link>
+            </p>
+
+            <p className="mt-3 text-center text-xs text-[#80756D]">
+              New customer?{" "}
+              <Link
+                href="/register"
+                className="font-bold text-[#B96B4B] hover:underline"
+              >
+                Create Customer Account
               </Link>
             </p>
           </div>
