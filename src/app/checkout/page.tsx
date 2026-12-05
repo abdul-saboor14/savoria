@@ -16,16 +16,15 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
-  CalendarCheck,
   CalendarDays,
   CheckCircle2,
-  ChefHat,
   Clock3,
   Loader2,
-  LockKeyhole,
+  MapPin,
   RefreshCw,
   ShieldCheck,
   ShoppingBag,
+  Truck,
   UtensilsCrossed,
   Users,
 } from "lucide-react";
@@ -33,7 +32,9 @@ import {
 import { authClient } from "@/lib/auth-client";
 
 const CART_KEY = "savoria_cart_v1";
-const CHECKOUT_ATTEMPT_KEY = "savoria_checkout_attempt_v1";
+const ATTEMPT_KEY = "savoria_checkout_attempt_v1";
+
+type FulfillmentType = "delivery" | "dine_in";
 
 type CartEntry = {
   id: string;
@@ -43,9 +44,7 @@ type CartEntry = {
 type MenuItem = {
   id: number | string;
   name: string;
-  description?: string;
-  category?: string;
-  price: number | string | null;
+  price: string | number | null;
   is_available: boolean;
   is_published?: boolean;
 };
@@ -59,48 +58,36 @@ type Reservation = {
   table_name?: string | null;
 };
 
+type DeliveryAddress = {
+  recipient_name: string;
+  phone_number: string;
+  address_line_1: string;
+  address_line_2: string | null;
+  area: string;
+  city: string;
+  postal_code: string | null;
+  delivery_instructions: string | null;
+};
+
 type CheckoutItem = {
   id: number;
   name: string;
   quantity: number;
   priceCents: number;
-  totalCents: number;
 };
 
-type CheckoutAttempt = {
-  key: string;
-  fingerprint: string;
-};
-
-type OrderConfirmation = {
+type Confirmation = {
   id: number | string;
-  reservation_id: number | string;
-  total: number | string;
+  type: FulfillmentType;
   status: string;
+  total: number | string;
+  reservationId?: number | string;
+  deliveryDate?: string;
+  deliveryTime?: string;
   duplicate: boolean;
 };
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error
-    ? error.message
-    : "Something went wrong. Please try again.";
-}
-
-async function parseResponse(response: Response) {
-  const data = await response.json().catch(() => null);
-
-  if (!response.ok) {
-    throw new Error(
-      data?.error ||
-        data?.message ||
-        `Request failed (${response.status}).`
-    );
-  }
-
-  return data;
-}
-
-function money(cents: number) {
+function formatMoney(cents: number) {
   return `PKR ${(cents / 100).toLocaleString("en-PK", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -108,14 +95,13 @@ function money(cents: number) {
 }
 
 function formatDate(value: string) {
-  const date = new Date(`${value.slice(0, 10)}T12:00:00Z`);
+  const date = new Date(
+    `${value.slice(0, 10)}T12:00:00Z`
+  );
 
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
+  if (Number.isNaN(date.getTime())) return value;
 
   return date.toLocaleDateString("en-PK", {
-    weekday: "long",
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -135,32 +121,31 @@ function formatTime(value: string) {
   }`;
 }
 
-function reservationTimestamp(reservation: Reservation) {
-  const date = reservation.reservation_date.slice(0, 10);
-  const time = reservation.reservation_time.slice(0, 5);
-
-  return new Date(
-    `${date}T${time}:00+05:00`
-  ).getTime();
+function errorText(error: unknown) {
+  return error instanceof Error
+    ? error.message
+    : "Something went wrong.";
 }
 
-function isUuid(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-      value
-    )
-  );
+async function parseResponse(response: Response) {
+  const data = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new Error(
+      data?.error ||
+        `Request failed (${response.status}).`
+    );
+  }
+
+  return data;
 }
 
 function readCart(): CartEntry[] {
   try {
     const raw = localStorage.getItem(CART_KEY);
-
     if (!raw) return [];
 
     const parsed: unknown = JSON.parse(raw);
-
     if (!Array.isArray(parsed)) return [];
 
     const quantities = new Map<number, number>();
@@ -175,7 +160,6 @@ function readCart(): CartEntry[] {
       }
 
       const item = entry as Record<string, unknown>;
-
       const id = Number(item.id);
       const quantity = Number(item.quantity);
 
@@ -194,7 +178,7 @@ function readCart(): CartEntry[] {
       );
     }
 
-    return Array.from(quantities.entries()).map(
+    return [...quantities.entries()].map(
       ([id, quantity]) => ({
         id: String(id),
         quantity,
@@ -205,88 +189,65 @@ function readCart(): CartEntry[] {
   }
 }
 
-function readCheckoutAttempt(): CheckoutAttempt | null {
+function getCheckoutKey(fingerprint: string) {
   try {
-    const raw = localStorage.getItem(
-      CHECKOUT_ATTEMPT_KEY
-    );
+    const raw = localStorage.getItem(ATTEMPT_KEY);
 
-    if (!raw) return null;
+    if (raw) {
+      const previous = JSON.parse(raw);
 
-    const parsed: unknown = JSON.parse(raw);
-
-    if (
-      !parsed ||
-      typeof parsed !== "object" ||
-      Array.isArray(parsed)
-    ) {
-      return null;
+      if (
+        previous?.fingerprint === fingerprint &&
+        typeof previous.key === "string"
+      ) {
+        return previous.key as string;
+      }
     }
-
-    const attempt = parsed as Record<string, unknown>;
-
-    if (
-      !isUuid(attempt.key) ||
-      typeof attempt.fingerprint !== "string"
-    ) {
-      return null;
-    }
-
-    return {
-      key: attempt.key,
-      fingerprint: attempt.fingerprint,
-    };
   } catch {
-    return null;
-  }
-}
-
-function getCheckoutAttempt(
-  fingerprint: string
-): CheckoutAttempt {
-  const existing = readCheckoutAttempt();
-
-  if (
-    existing &&
-    existing.fingerprint === fingerprint
-  ) {
-    return existing;
+    // Generate a fresh key if storage is malformed.
   }
 
-  const attempt: CheckoutAttempt = {
-    key: crypto.randomUUID(),
-    fingerprint,
-  };
+  const key = crypto.randomUUID();
 
   localStorage.setItem(
-    CHECKOUT_ATTEMPT_KEY,
-    JSON.stringify(attempt)
+    ATTEMPT_KEY,
+    JSON.stringify({ fingerprint, key })
   );
 
-  return attempt;
+  return key;
 }
 
-function buildFingerprint(
-  customerId: string,
-  reservationId: number,
-  items: CheckoutItem[],
-  notes: string
-) {
-  const sortedItems = [...items]
-    .map((item) => ({
-      menu_item_id: item.id,
-      quantity: item.quantity,
-    }))
-    .sort(
-      (a, b) => a.menu_item_id - b.menu_item_id
-    );
+function todayInPakistan() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Karachi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
 
-  return JSON.stringify({
-    customer_id: customerId,
-    reservation_id: reservationId,
-    items: sortedItems,
-    notes: notes.trim(),
-  });
+function validDeliverySchedule(
+  date: string,
+  time: string
+) {
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)
+  ) {
+    return false;
+  }
+
+  const requested = new Date(
+    `${date}T${time}:00+05:00`
+  ).getTime();
+
+  const now = Date.now();
+
+  return (
+    Number.isFinite(requested) &&
+    requested >= now + 90 * 60 * 1000 &&
+    requested <= now + 30 * 24 * 60 * 60 * 1000
+  );
 }
 
 export default function CheckoutPage() {
@@ -297,18 +258,28 @@ export default function CheckoutPage() {
     isPending: sessionLoading,
   } = authClient.useSession();
 
-  const role = session?.user.role ?? "user";
-
   const isCustomer =
-    Boolean(session) && role === "user";
+    Boolean(session) &&
+    (session?.user.role ?? "user") === "user";
+
+  const [orderType, setOrderType] =
+    useState<FulfillmentType>("delivery");
 
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [menu, setMenu] = useState<MenuItem[]>([]);
-  const [reservations, setReservations] = useState<
-    Reservation[]
-  >([]);
+  const [reservations, setReservations] =
+    useState<Reservation[]>([]);
 
-  const [selectedReservationId, setSelectedReservationId] =
+  const [address, setAddress] =
+    useState<DeliveryAddress | null>(null);
+
+  const [reservationId, setReservationId] =
+    useState("");
+
+  const [deliveryDate, setDeliveryDate] =
+    useState("");
+
+  const [deliveryTime, setDeliveryTime] =
     useState("");
 
   const [notes, setNotes] = useState("");
@@ -317,10 +288,9 @@ export default function CheckoutPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
 
   const [confirmation, setConfirmation] =
-    useState<OrderConfirmation | null>(null);
+    useState<Confirmation | null>(null);
 
   const submitLock = useRef(false);
 
@@ -329,43 +299,52 @@ export default function CheckoutPage() {
     setError("");
 
     try {
-      const storedCart = readCart();
-      setCart(storedCart);
+      setCart(readCart());
 
-      const [menuResponse, reservationResponse] =
-        await Promise.all([
-          fetch("/api/menu", {
-            credentials: "same-origin",
-            cache: "no-store",
-          }),
+      const [
+        menuResponse,
+        reservationsResponse,
+        addressResponse,
+      ] = await Promise.all([
+        fetch("/api/menu", {
+          credentials: "same-origin",
+          cache: "no-store",
+        }),
 
-          fetch("/api/reservations", {
-            credentials: "same-origin",
-            cache: "no-store",
-          }),
-        ]);
+        fetch("/api/reservations", {
+          credentials: "same-origin",
+          cache: "no-store",
+        }),
+
+        fetch("/api/account/delivery-address", {
+          credentials: "same-origin",
+          cache: "no-store",
+        }),
+      ]);
 
       const menuData = await parseResponse(menuResponse);
       const reservationData = await parseResponse(
-        reservationResponse
+        reservationsResponse
+      );
+      const addressData = await parseResponse(
+        addressResponse
       );
 
       if (!Array.isArray(menuData.items)) {
-        throw new Error(
-          "The restaurant menu could not be loaded."
-        );
+        throw new Error("Could not load menu items.");
       }
 
       if (!Array.isArray(reservationData.reservations)) {
         throw new Error(
-          "Your reservations could not be loaded."
+          "Could not load your reservations."
         );
       }
 
       setMenu(menuData.items);
       setReservations(reservationData.reservations);
+      setAddress(addressData.address ?? null);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorText(err));
     } finally {
       setLoading(false);
     }
@@ -379,13 +358,16 @@ export default function CheckoutPage() {
       return;
     }
 
-    if (role === "admin") {
-      router.replace("/admin");
-      return;
-    }
-
-    if (role === "menu_editor") {
-      router.replace("/editor");
+    if (!isCustomer) {
+      router.replace(
+        session.user.role === "admin"
+          ? "/admin"
+          : session.user.role === "menu_editor"
+            ? "/editor"
+            : session.user.role === "waiter"
+              ? "/waiter"
+              : "/login"
+      );
       return;
     }
 
@@ -393,7 +375,7 @@ export default function CheckoutPage() {
   }, [
     sessionLoading,
     session,
-    role,
+    isCustomer,
     router,
     loadCheckout,
   ]);
@@ -407,13 +389,12 @@ export default function CheckoutPage() {
 
     for (const cartItem of cart) {
       const dish = menuMap.get(cartItem.id);
-
       if (!dish) continue;
 
       const price = Number(dish.price);
 
       if (
-        dish.is_available !== true ||
+        !dish.is_available ||
         dish.is_published === false ||
         dish.price === null ||
         !Number.isFinite(price) ||
@@ -422,15 +403,11 @@ export default function CheckoutPage() {
         continue;
       }
 
-      const priceCents = Math.round(price * 100);
-
       items.push({
         id: Number(dish.id),
         name: dish.name,
         quantity: cartItem.quantity,
-        priceCents,
-        totalCents:
-          priceCents * cartItem.quantity,
+        priceCents: Math.round(price * 100),
       });
     }
 
@@ -449,9 +426,9 @@ export default function CheckoutPage() {
   const eligibleReservations = useMemo(() => {
     return reservations
       .filter((reservation) => {
-        const timestamp = reservationTimestamp(
-          reservation
-        );
+        const timestamp = new Date(
+          `${reservation.reservation_date.slice(0, 10)}T${reservation.reservation_time.slice(0, 5)}:00+05:00`
+        ).getTime();
 
         return (
           reservation.status === "confirmed" &&
@@ -461,20 +438,20 @@ export default function CheckoutPage() {
       })
       .sort(
         (a, b) =>
-          reservationTimestamp(a) -
-          reservationTimestamp(b)
+          a.reservation_date.localeCompare(
+            b.reservation_date
+          )
       );
   }, [reservations]);
 
   const selectedReservation =
     eligibleReservations.find(
-      (reservation) =>
-        String(reservation.id) ===
-        selectedReservationId
+      (item) => String(item.id) === reservationId
     ) ?? null;
 
   const totalCents = checkoutItems.reduce(
-    (sum, item) => sum + item.totalCents,
+    (sum, item) =>
+      sum + item.priceCents * item.quantity,
     0
   );
 
@@ -483,6 +460,17 @@ export default function CheckoutPage() {
     0
   );
 
+  const scheduleValid =
+    validDeliverySchedule(
+      deliveryDate,
+      deliveryTime
+    );
+
+  const fulfillmentValid =
+    orderType === "delivery"
+      ? address !== null && scheduleValid
+      : selectedReservation !== null;
+
   const canSubmit =
     isCustomer &&
     !loading &&
@@ -490,8 +478,9 @@ export default function CheckoutPage() {
     !confirmation &&
     !invalidCart &&
     checkoutItems.length > 0 &&
-    selectedReservation !== null &&
-    notes.length <= 1000;
+    totalCents > 0 &&
+    notes.length <= 1000 &&
+    fulfillmentValid;
 
   async function submitOrder(
     event: FormEvent<HTMLFormElement>
@@ -500,7 +489,6 @@ export default function CheckoutPage() {
 
     if (
       !canSubmit ||
-      !selectedReservation ||
       !session ||
       submitLock.current
     ) {
@@ -510,95 +498,107 @@ export default function CheckoutPage() {
     submitLock.current = true;
     setSubmitting(true);
     setError("");
-    setNotice("");
 
     try {
-      const reservationId = Number(
-        selectedReservation.id
-      );
+      const items = checkoutItems.map((item) => ({
+        menu_item_id: item.id,
+        quantity: item.quantity,
+      }));
 
-      if (
-        !Number.isSafeInteger(reservationId) ||
-        reservationId <= 0
-      ) {
-        throw new Error(
-          "Please select a valid reservation."
-        );
-      }
+      const selectedId =
+        orderType === "dine_in"
+          ? Number(selectedReservation?.id)
+          : null;
 
-      const fingerprint = buildFingerprint(
-        session.user.id,
-        reservationId,
-        checkoutItems,
-        notes
-      );
+      const fingerprint = JSON.stringify({
+        customer_id: session.user.id,
+        fulfillment_type: orderType,
+        reservation_id: selectedId,
+        delivery_date:
+          orderType === "delivery"
+            ? deliveryDate
+            : null,
+        delivery_time:
+          orderType === "delivery"
+            ? deliveryTime
+            : null,
+        items: [...items].sort(
+          (a, b) => a.menu_item_id - b.menu_item_id
+        ),
+        notes: notes.trim(),
+      });
 
-      // IMPORTANT:
-      // Reuse the same UUID for an identical checkout.
-      // A changed order receives a different UUID.
-
-      const attempt = getCheckoutAttempt(
+      const checkoutKey = getCheckoutKey(
         fingerprint
       );
 
-      const payload = {
-        checkout_key: attempt.key,
-        reservation_id: reservationId,
+      const payload =
+        orderType === "delivery"
+          ? {
+              checkout_key: checkoutKey,
+              delivery_date: deliveryDate,
+              delivery_time: deliveryTime,
+              items,
+              notes: notes.trim(),
+            }
+          : {
+              checkout_key: checkoutKey,
+              reservation_id: selectedId,
+              items,
+              notes: notes.trim(),
+            };
 
-        items: checkoutItems.map((item) => ({
-          menu_item_id: item.id,
-          quantity: item.quantity,
-        })),
+      const endpoint =
+        orderType === "delivery"
+          ? "/api/orders/delivery"
+          : "/api/orders";
 
-        notes: notes.trim(),
-      };
-
-      const response = await fetch("/api/orders", {
+      const response = await fetch(endpoint, {
         method: "POST",
         credentials: "same-origin",
-
         headers: {
           "Content-Type": "application/json",
         },
-
         body: JSON.stringify(payload),
       });
 
       const result = await parseResponse(response);
 
-      if (
-        !result.order ||
-        !result.order.id ||
-        !result.order.reservation_id
-      ) {
+      if (!result.order?.id) {
         throw new Error(
-          "The server did not return a valid order confirmation. Please check your order history before retrying."
+          "The server did not return an order confirmation."
         );
       }
 
-      const confirmedOrder: OrderConfirmation = {
+      if (
+        orderType === "dine_in" &&
+        !result.order.reservation_id
+      ) {
+        throw new Error(
+          "The reservation confirmation is missing."
+        );
+      }
+
+      setConfirmation({
         id: result.order.id,
-        reservation_id:
-          result.order.reservation_id,
-        total: result.order.total,
+        type: orderType,
         status: result.order.status,
+        total: result.order.total,
+        reservationId:
+          result.order.reservation_id,
+        deliveryDate:
+          result.order.delivery_date,
+        deliveryTime:
+          result.order.delivery_time,
         duplicate: result.duplicate === true,
-      };
-
-      // Clear checkout data ONLY after the server
-      // confirms that an order exists.
-
-      setConfirmation(confirmedOrder);
+      });
 
       localStorage.removeItem(CART_KEY);
-      localStorage.removeItem(
-        CHECKOUT_ATTEMPT_KEY
-      );
-
+      localStorage.removeItem(ATTEMPT_KEY);
       setCart([]);
     } catch (err) {
       setError(
-        `${errorMessage(err)} If the request may have reached the restaurant, check My Orders before changing your cart or retrying. An unchanged checkout will reuse its original checkout key.`
+        `${errorText(err)} If your request might have succeeded, check My Orders before retrying.`
       );
     } finally {
       submitLock.current = false;
@@ -614,205 +614,155 @@ export default function CheckoutPage() {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#F8F4ED] text-[#211A17]">
         <Loader2
-          size={26}
+          size={24}
           className="mr-3 animate-spin text-[#B96B4B]"
         />
-        Verifying your Savoria account...
+        Verifying customer account...
       </main>
     );
   }
 
   if (confirmation) {
     return (
-      <main className="min-h-screen bg-[#F8F4ED] text-[#211A17]">
-        <header className="bg-[#211A17] px-6 py-7 text-center text-white">
-          <Link
-            href="/"
-            className="font-serif text-4xl"
-          >
-            Savoria
-            <span className="text-[#D99B74]">.</span>
-          </Link>
-        </header>
+      <main className="min-h-screen bg-[#F8F4ED] px-5 py-20 text-[#211A17]">
+        <section className="mx-auto max-w-2xl rounded-2xl border border-[#E7D9CA] bg-white p-8 text-center md:p-12">
+          <CheckCircle2
+            size={64}
+            className="mx-auto text-green-700"
+          />
 
-        <div className="mx-auto flex min-h-[75vh] max-w-3xl items-center px-5 py-16">
-          <section className="w-full rounded-2xl border border-[#E7D9CA] bg-[#FFFCF8] p-8 text-center md:p-14">
-            <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-full bg-green-100 text-green-700">
-              <CheckCircle2 size={52} />
-            </div>
+          <h1 className="mt-6 font-serif text-4xl">
+            Order Received!
+          </h1>
 
-            <p className="mt-8 text-xs font-bold uppercase tracking-[0.25em] text-[#B96B4B]">
-              Savoria Preorder Confirmation
+          <p className="mt-5 text-sm leading-7 text-[#80756D]">
+            {confirmation.type === "delivery"
+              ? "Your home delivery order has been submitted to Savoria."
+              : "Your dine-in preorder has been linked to your confirmed table reservation."}
+          </p>
+
+          {confirmation.duplicate && (
+            <p className="mt-4 text-sm text-green-800">
+              An existing order was found. No duplicate
+              was created.
+            </p>
+          )}
+
+          <div className="mt-8 space-y-4 rounded-xl bg-[#F4EDE3] p-6 text-left">
+            <p>
+              <strong>Order Number:</strong>{" "}
+              #{confirmation.id}
             </p>
 
-            <h1 className="mt-5 font-serif text-4xl md:text-5xl">
-              Order Confirmed.
-            </h1>
-
-            <p className="mx-auto mt-6 max-w-lg text-sm leading-8 text-[#80756D]">
-              Your preorder is linked to your selected
-              dining reservation and has been received
-              by Savoria.
+            <p>
+              <strong>Order Type:</strong>{" "}
+              {confirmation.type === "delivery"
+                ? "Home Delivery"
+                : "Dine-In Preorder"}
             </p>
 
-            {confirmation.duplicate && (
-              <div className="mt-6 rounded-xl border border-green-200 bg-green-50 p-5 text-sm text-green-800">
-                Your earlier checkout was already
-                processed. No duplicate order was
-                created by this retry.
-              </div>
+            {confirmation.type === "dine_in" ? (
+              <p>
+                <strong>Reservation:</strong>{" "}
+                #{confirmation.reservationId}
+              </p>
+            ) : (
+              <p>
+                <strong>Scheduled Delivery:</strong>{" "}
+                {formatDate(
+                  confirmation.deliveryDate ?? ""
+                )}{" "}
+                at{" "}
+                {formatTime(
+                  confirmation.deliveryTime ?? ""
+                )}
+              </p>
             )}
 
-            <div className="mt-9 grid gap-4 rounded-xl bg-[#F4EDE3] p-6 text-left sm:grid-cols-2">
-              <div>
-                <p className="text-xs text-[#80756D]">
-                  Order Number
-                </p>
+            <p>
+              <strong>Total:</strong>{" "}
+              {formatMoney(
+                Math.round(
+                  Number(confirmation.total) * 100
+                )
+              )}
+            </p>
 
-                <p className="mt-2 font-serif text-2xl">
-                  #{confirmation.id}
-                </p>
-              </div>
+            <p>
+              <strong>Status:</strong>{" "}
+              {confirmation.status}
+            </p>
+          </div>
 
-              <div>
-                <p className="text-xs text-[#80756D]">
-                  Reservation Number
-                </p>
+          <p className="mt-6 text-xs text-[#80756D]">
+            Your order is awaiting restaurant processing.
+            No online payment has been collected.
+          </p>
 
-                <p className="mt-2 font-serif text-2xl">
-                  #{confirmation.reservation_id}
-                </p>
-              </div>
+          <div className="mt-8 flex flex-wrap justify-center gap-3">
+            <Link
+              href="/account/orders"
+              className="rounded-xl bg-[#B96B4B] px-6 py-4 text-sm font-bold text-white"
+            >
+              View My Orders
+            </Link>
 
-              <div>
-                <p className="text-xs text-[#80756D]">
-                  Order Total
-                </p>
-
-                <p className="mt-2 text-lg font-bold text-[#B96B4B]">
-                  {money(
-                    Math.round(
-                      Number(confirmation.total) * 100
-                    )
-                  )}
-                </p>
-              </div>
-
-              <div>
-                <p className="text-xs text-[#80756D]">
-                  Order Status
-                </p>
-
-                <p className="mt-2 text-lg font-semibold capitalize">
-                  {confirmation.status}
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-9 flex flex-wrap justify-center gap-3">
-              <Link
-                href="/account/orders"
-                className="inline-flex items-center gap-3 rounded-xl bg-[#B96B4B] px-6 py-4 text-sm font-bold text-white"
-              >
-                View My Orders
-                <ArrowRight size={18} />
-              </Link>
-
-              <Link
-                href="/account/dashboard"
-                className="rounded-xl border border-[#D8C9BA] px-6 py-4 text-sm font-semibold"
-              >
-                My Dashboard
-              </Link>
-            </div>
-          </section>
-        </div>
+            <Link
+              href="/account/dashboard"
+              className="rounded-xl border border-[#D8CABC] px-6 py-4 text-sm font-semibold"
+            >
+              My Dashboard
+            </Link>
+          </div>
+        </section>
       </main>
     );
   }
 
   return (
     <main className="min-h-screen bg-[#F8F4ED] text-[#211A17]">
-      {/* HEADER */}
-
-      <header className="bg-[#211A17] text-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-5 px-6 py-6">
+      <header className="bg-[#211A17] px-6 py-7 text-white">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-5">
           <Link
             href="/"
-            className="font-serif text-4xl font-semibold"
+            className="font-serif text-3xl"
           >
             Savoria
             <span className="text-[#D99B74]">.</span>
           </Link>
 
-          <nav className="flex flex-wrap items-center gap-5 text-sm">
-            <Link
-              href="/menu"
-              className="text-[#E6D5C9] hover:text-white"
-            >
-              Menu
-            </Link>
-
-            <Link
-              href="/cart"
-              className="text-[#E6D5C9] hover:text-white"
-            >
-              Cart
-            </Link>
-
-            <Link
-              href="/account/dashboard"
-              className="text-[#E6D5C9] hover:text-white"
-            >
-              My Account
-            </Link>
-
-            <Link
-              href="/account/orders"
-              className="text-[#E6D5C9] hover:text-white"
-            >
-              My Orders
-            </Link>
-          </nav>
+          <Link
+            href="/account/dashboard"
+            className="text-sm text-[#E8DCD3]"
+          >
+            My Account
+          </Link>
         </div>
       </header>
 
-      {/* HERO */}
-
-      <section className="bg-[#30231E] px-6 py-14 text-white md:py-16">
-        <div className="mx-auto max-w-7xl">
-          <p className="mb-5 text-xs font-bold uppercase tracking-[0.25em] text-[#D99B74]">
+      <section className="bg-[#30231E] px-6 py-14 text-white">
+        <div className="mx-auto max-w-6xl">
+          <p className="text-xs font-bold uppercase tracking-widest text-[#D99B74]">
             Secure Savoria Checkout
           </p>
 
-          <h1 className="font-serif text-5xl md:text-7xl">
-            Complete Your{" "}
-            <em className="text-[#D99B74]">
-              Preorder.
-            </em>
+          <h1 className="mt-5 font-serif text-4xl md:text-6xl">
+            Complete Your Order.
           </h1>
 
-          <p className="mt-6 max-w-xl text-sm leading-8 text-[#E8DCD3]">
-            Select your confirmed reservation, review
-            your dishes, and send your food preorder
-            to the Savoria team.
+          <p className="mt-5 text-sm text-[#E8DCD3]">
+            Choose home delivery or preorder for your
+            restaurant reservation.
           </p>
-
-          <div className="mt-7 flex items-center gap-3 text-xs text-[#D8BAA5]">
-            <ShieldCheck size={19} />
-            Secure reservation-linked checkout
-          </div>
         </div>
       </section>
 
-      {/* CONTENT */}
-
-      <div className="mx-auto max-w-7xl px-5 py-12 md:px-8 md:py-16">
+      <div className="mx-auto max-w-6xl px-5 py-10">
         <Link
           href="/cart"
-          className="mb-9 inline-flex items-center gap-2 text-sm font-semibold text-[#B96B4B]"
+          className="mb-8 inline-flex items-center gap-2 text-sm font-semibold text-[#B96B4B]"
         >
-          <ArrowLeft size={18} />
+          <ArrowLeft size={17} />
           Return to Cart
         </Link>
 
@@ -822,306 +772,419 @@ export default function CheckoutPage() {
             className="mb-8 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-700"
           >
             <AlertCircle
-              size={21}
+              size={20}
               className="shrink-0"
             />
-            <span className="flex-1">{error}</span>
-            <button
-              type="button"
-              onClick={() => setError("")}
-              className="text-xs font-bold underline"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {notice && (
-          <div
-            role="status"
-            className="mb-8 rounded-xl border border-green-200 bg-green-50 p-5 text-sm text-green-800"
-          >
-            {notice}
+            {error}
           </div>
         )}
 
         {loading ? (
-          <div className="flex min-h-80 items-center justify-center gap-3">
+          <div className="flex min-h-64 items-center justify-center gap-3">
             <Loader2
-              size={28}
               className="animate-spin text-[#B96B4B]"
             />
-            Preparing your checkout...
+            Loading checkout...
           </div>
         ) : cart.length === 0 ? (
-          <section className="rounded-2xl border border-[#E7D9CA] bg-white px-6 py-20 text-center">
+          <div className="rounded-xl bg-white p-12 text-center">
             <ShoppingBag
-              size={52}
+              size={48}
               className="mx-auto text-[#B96B4B]"
             />
 
-            <h2 className="mt-6 font-serif text-3xl">
-              Your Cart Is Empty.
+            <h2 className="mt-5 font-serif text-3xl">
+              Your Cart Is Empty
             </h2>
-
-            <p className="mt-4 text-sm text-[#80756D]">
-              Add your favourite dishes before checkout.
-            </p>
 
             <Link
               href="/menu"
-              className="mt-8 inline-flex items-center gap-2 rounded-xl bg-[#B96B4B] px-6 py-4 text-sm font-bold text-white"
+              className="mt-6 inline-block rounded-lg bg-[#B96B4B] px-6 py-3 text-white"
             >
               Browse Menu
-              <ArrowRight size={18} />
             </Link>
-          </section>
+          </div>
         ) : (
           <form
-            onSubmit={(event) =>
-              void submitOrder(event)
-            }
-            className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_390px]"
+            onSubmit={submitOrder}
+            className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_360px]"
           >
-            <div className="space-y-8">
-              {/* RESERVATION SELECTION */}
+            <div className="space-y-7">
+              {/* ORDER TYPE */}
 
-              <section className="overflow-hidden rounded-2xl border border-[#E7D9CA] bg-[#FFFCF8]">
-                <div className="border-b border-[#E9DED3] p-7 md:p-8">
-                  <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#B96B4B]">
-                    Step 01
+              <section className="rounded-2xl border border-[#E7D9CA] bg-white p-6 md:p-8">
+                <h2 className="font-serif text-3xl">
+                  How Would You Like Your Order?
+                </h2>
+
+                <p className="mt-3 text-sm text-[#80756D]">
+                  Choose your preferred ordering method.
+                </p>
+
+                <div className="mt-7 grid gap-4 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      setOrderType("delivery");
+                      setError("");
+                    }}
+                    aria-pressed={
+                      orderType === "delivery"
+                    }
+                    className={`rounded-xl border-2 p-6 text-left transition ${
+                      orderType === "delivery"
+                        ? "border-[#B96B4B] bg-[#F5E6D9]"
+                        : "border-[#E7D9CA] hover:border-[#B96B4B]"
+                    }`}
+                  >
+                    <Truck
+                      size={30}
+                      className="text-[#B96B4B]"
+                    />
+
+                    <h3 className="mt-4 text-lg font-bold">
+                      Home Delivery
+                    </h3>
+
+                    <p className="mt-2 text-xs leading-6 text-[#80756D]">
+                      Receive food at your saved address.
+                      Select a delivery date and time.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      setOrderType("dine_in");
+                      setError("");
+                    }}
+                    aria-pressed={
+                      orderType === "dine_in"
+                    }
+                    className={`rounded-xl border-2 p-6 text-left transition ${
+                      orderType === "dine_in"
+                        ? "border-[#B96B4B] bg-[#F5E6D9]"
+                        : "border-[#E7D9CA] hover:border-[#B96B4B]"
+                    }`}
+                  >
+                    <UtensilsCrossed
+                      size={30}
+                      className="text-[#B96B4B]"
+                    />
+
+                    <h3 className="mt-4 text-lg font-bold">
+                      Dine-In Preorder
+                    </h3>
+
+                    <p className="mt-2 text-xs leading-6 text-[#80756D]">
+                      Preorder food for your confirmed
+                      restaurant table reservation.
+                    </p>
+                  </button>
+                </div>
+              </section>
+
+              {/* DELIVERY DETAILS */}
+
+              {orderType === "delivery" && (
+                <section className="rounded-2xl border border-[#E7D9CA] bg-white p-6 md:p-8">
+                  <h2 className="font-serif text-3xl">
+                    Delivery Details
+                  </h2>
+
+                  <p className="mt-3 text-sm text-[#80756D]">
+                    Select when you would like to receive
+                    your food.
                   </p>
 
-                  <h2 className="mt-3 font-serif text-3xl">
+                  <div className="mt-7 rounded-xl bg-[#F4EDE3] p-5">
+                    <div className="flex items-center gap-3 text-[#B96B4B]">
+                      <MapPin size={21} />
+
+                      <h3 className="font-semibold">
+                        Saved Delivery Address
+                      </h3>
+                    </div>
+
+                    {address ? (
+                      <div className="mt-4 space-y-2 text-sm leading-7">
+                        <p className="font-semibold">
+                          {address.recipient_name}
+                        </p>
+
+                        <p>{address.phone_number}</p>
+
+                        <p>
+                          {address.address_line_1}
+                          {address.address_line_2
+                            ? `, ${address.address_line_2}`
+                            : ""}
+                        </p>
+
+                        <p>
+                          {address.area}, {address.city}
+                        </p>
+
+                        <Link
+                          href="/account"
+                          className="inline-block pt-2 font-bold text-[#B96B4B]"
+                        >
+                          Edit Address
+                        </Link>
+                      </div>
+                    ) : (
+                      <div className="mt-4">
+                        <p className="text-sm text-red-700">
+                          Please save your delivery address
+                          before placing an order.
+                        </p>
+
+                        <Link
+                          href="/account"
+                          className="mt-4 inline-block font-bold text-[#B96B4B]"
+                        >
+                          Add Delivery Address
+                        </Link>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void loadCheckout()}
+                    disabled={submitting || loading}
+                    className="mt-4 flex items-center gap-2 text-xs font-semibold text-[#B96B4B]"
+                  >
+                    <RefreshCw size={15} />
+                    Refresh Saved Address
+                  </button>
+
+                  <div className="mt-8 grid gap-5 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="delivery-date"
+                        className="mb-3 block text-sm font-semibold"
+                      >
+                        Delivery Date *
+                      </label>
+
+                      <input
+                        id="delivery-date"
+                        type="date"
+                        value={deliveryDate}
+                        min={todayInPakistan()}
+                        disabled={submitting}
+                        onChange={(event) =>
+                          setDeliveryDate(
+                            event.target.value
+                          )
+                        }
+                        className="w-full rounded-xl border border-[#D8CABC] bg-white px-4 py-4 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="delivery-time"
+                        className="mb-3 block text-sm font-semibold"
+                      >
+                        Delivery Time (Pakistan) *
+                      </label>
+
+                      <input
+                        id="delivery-time"
+                        type="time"
+                        value={deliveryTime}
+                        disabled={submitting}
+                        onChange={(event) =>
+                          setDeliveryTime(
+                            event.target.value
+                          )
+                        }
+                        className="w-full rounded-xl border border-[#D8CABC] bg-white px-4 py-4 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <p className="mt-5 text-xs leading-6 text-[#80756D]">
+                    Delivery must be scheduled at least
+                    90 minutes ahead and within the
+                    next 30 days. Requested times are
+                    subject to restaurant availability.
+                  </p>
+
+                  {deliveryDate &&
+                    deliveryTime &&
+                    !scheduleValid && (
+                      <p className="mt-3 text-sm text-red-700">
+                        Select a delivery slot between
+                        90 minutes and 30 days from now.
+                      </p>
+                    )}
+                </section>
+              )}
+
+              {/* DINE-IN RESERVATION */}
+
+              {orderType === "dine_in" && (
+                <section className="rounded-2xl border border-[#E7D9CA] bg-white p-6 md:p-8">
+                  <h2 className="font-serif text-3xl">
                     Select Your Reservation
                   </h2>
 
-                  <p className="mt-4 text-sm leading-7 text-[#80756D]">
-                    Choose the confirmed reservation
-                    for which your food should be prepared.
+                  <p className="mt-3 text-sm text-[#80756D]">
+                    Dine-in preorders require a confirmed
+                    future table reservation.
                   </p>
-                </div>
-
-                <div className="space-y-4 p-6 md:p-8">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="text-sm font-semibold">
-                      Upcoming Confirmed Bookings
-                    </p>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void loadCheckout()
-                      }
-                      disabled={loading || submitting}
-                      className="inline-flex items-center gap-2 text-xs font-bold text-[#B96B4B] disabled:opacity-50"
-                    >
-                      <RefreshCw size={15} />
-                      Refresh
-                    </button>
-                  </div>
 
                   {eligibleReservations.length === 0 ? (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-6">
-                      <AlertCircle
-                        size={24}
-                        className="text-amber-800"
-                      />
-
-                      <h3 className="mt-4 font-semibold text-amber-900">
-                        No Confirmed Reservations
-                      </h3>
-
-                      <p className="mt-3 text-sm leading-7 text-amber-900">
-                        You need an upcoming confirmed
-                        reservation to place a preorder.
-                        Pending bookings must be confirmed
-                        by the restaurant first.
-                      </p>
+                    <div className="mt-6 rounded-xl bg-amber-50 p-5 text-sm text-amber-900">
+                      No confirmed upcoming reservation
+                      was found.
 
                       <Link
                         href="/reservations"
-                        className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#B96B4B] px-5 py-3 text-xs font-bold text-white"
+                        className="mt-4 block font-bold text-[#B96B4B]"
                       >
-                        Manage Reservations
-                        <ArrowRight size={16} />
+                        Make or Manage a Reservation
                       </Link>
                     </div>
                   ) : (
-                    eligibleReservations.map(
-                      (reservation) => {
-                        const selected =
-                          selectedReservationId ===
-                          String(reservation.id);
-
-                        return (
+                    <div className="mt-6 space-y-3">
+                      {eligibleReservations.map(
+                        (reservation) => (
                           <label
                             key={String(reservation.id)}
-                            className={`block cursor-pointer rounded-xl border p-5 transition ${
-                              selected
-                                ? "border-[#B96B4B] bg-[#F5E6D9] ring-1 ring-[#B96B4B]"
-                                : "border-[#E7D9CA] bg-white hover:border-[#B96B4B]"
+                            className={`flex cursor-pointer gap-4 rounded-xl border p-5 ${
+                              reservationId ===
+                              String(reservation.id)
+                                ? "border-[#B96B4B] bg-[#F5E6D9]"
+                                : "border-[#E7D9CA]"
                             }`}
                           >
-                            <div className="flex items-start gap-4">
-                              <input
-                                type="radio"
-                                name="reservation"
-                                value={String(reservation.id)}
-                                checked={selected}
-                                disabled={submitting}
-                                onChange={() => {
-                                  setSelectedReservationId(
-                                    String(reservation.id)
-                                  );
-                                  setNotice("");
-                                }}
-                                className="mt-1 h-5 w-5 accent-[#B96B4B]"
-                              />
+                            <input
+                              type="radio"
+                              name="reservation"
+                              checked={
+                                reservationId ===
+                                String(reservation.id)
+                              }
+                              disabled={submitting}
+                              onChange={() =>
+                                setReservationId(
+                                  String(reservation.id)
+                                )
+                              }
+                              className="mt-1 accent-[#B96B4B]"
+                            />
 
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center justify-between gap-3">
-                                  <h3 className="font-serif text-xl">
-                                    Booking #{reservation.id}
-                                  </h3>
+                            <div className="space-y-2 text-sm">
+                              <p className="font-bold">
+                                Reservation #{reservation.id}
+                              </p>
 
-                                  <span className="rounded-full bg-green-100 px-3 py-1.5 text-xs font-bold text-green-800">
-                                    Confirmed
-                                  </span>
-                                </div>
+                              <p className="flex items-center gap-2">
+                                <CalendarDays size={15} />
+                                {formatDate(
+                                  reservation.reservation_date
+                                )}
+                              </p>
 
-                                <div className="mt-5 grid gap-3 text-sm text-[#655A53] sm:grid-cols-2">
-                                  <span className="flex items-center gap-2">
-                                    <CalendarDays
-                                      size={17}
-                                      className="text-[#B96B4B]"
-                                    />
-                                    {formatDate(
-                                      reservation.reservation_date
-                                    )}
-                                  </span>
+                              <p className="flex items-center gap-2">
+                                <Clock3 size={15} />
+                                {formatTime(
+                                  reservation.reservation_time
+                                )}
+                              </p>
 
-                                  <span className="flex items-center gap-2">
-                                    <Clock3
-                                      size={17}
-                                      className="text-[#B96B4B]"
-                                    />
-                                    {formatTime(
-                                      reservation.reservation_time
-                                    )}{" "}
-                                    PKT
-                                  </span>
+                              <p className="flex items-center gap-2">
+                                <Users size={15} />
+                                {reservation.guest_count} guests
+                              </p>
 
-                                  <span className="flex items-center gap-2">
-                                    <Users
-                                      size={17}
-                                      className="text-[#B96B4B]"
-                                    />
-                                    {reservation.guest_count} guests
-                                  </span>
-
-                                  <span className="flex items-center gap-2">
-                                    <CalendarCheck
-                                      size={17}
-                                      className="text-[#B96B4B]"
-                                    />
-                                    {reservation.table_name ||
-                                      "Table assigned"}
-                                  </span>
-                                </div>
-                              </div>
+                              <p>
+                                {reservation.table_name ||
+                                  "Confirmed table"}
+                              </p>
                             </div>
                           </label>
-                        );
-                      }
-                    )
+                        )
+                      )}
+                    </div>
                   )}
-                </div>
-              </section>
+
+                  <button
+                    type="button"
+                    onClick={() => void loadCheckout()}
+                    disabled={loading || submitting}
+                    className="mt-5 flex items-center gap-2 text-xs font-bold text-[#B96B4B]"
+                  >
+                    <RefreshCw size={15} />
+                    Refresh Reservations
+                  </button>
+                </section>
+              )}
 
               {/* ORDER NOTES */}
 
-              <section className="overflow-hidden rounded-2xl border border-[#E7D9CA] bg-[#FFFCF8]">
-                <div className="border-b border-[#E9DED3] p-7 md:p-8">
-                  <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#B96B4B]">
-                    Step 02
-                  </p>
+              <section className="rounded-2xl border border-[#E7D9CA] bg-white p-6 md:p-8">
+                <h2 className="font-serif text-3xl">
+                  Special Instructions
+                </h2>
 
-                  <h2 className="mt-3 font-serif text-3xl">
-                    Kitchen Instructions
-                  </h2>
+                <p className="mt-3 text-sm text-[#80756D]">
+                  Optional instructions for preparing
+                  your food.
+                </p>
 
-                  <p className="mt-4 text-sm leading-7 text-[#80756D]">
-                    Add optional preparation requests
-                    for the restaurant team.
-                  </p>
-                </div>
+                <textarea
+                  rows={4}
+                  maxLength={1000}
+                  value={notes}
+                  disabled={submitting}
+                  onChange={(event) =>
+                    setNotes(event.target.value)
+                  }
+                  placeholder="e.g. Mild spice, no onions..."
+                  className="mt-5 w-full rounded-xl border border-[#D8CABC] p-4 text-sm"
+                />
 
-                <div className="p-6 md:p-8">
-                  <label
-                    htmlFor="order-notes"
-                    className="mb-3 block text-sm font-semibold"
-                  >
-                    Special Instructions
-                  </label>
-
-                  <textarea
-                    id="order-notes"
-                    rows={5}
-                    maxLength={1000}
-                    value={notes}
-                    disabled={submitting}
-                    onChange={(event) =>
-                      setNotes(event.target.value)
-                    }
-                    placeholder="e.g. Mild spice, no onions..."
-                    className="w-full resize-y rounded-xl border border-[#D8C9BA] bg-white px-5 py-4 text-sm outline-none focus:border-[#B96B4B]"
-                  />
-
-                  <p className="mt-3 text-right text-xs text-[#80756D]">
-                    {notes.length}/1000 characters
-                  </p>
-                </div>
+                <p className="mt-2 text-right text-xs text-[#80756D]">
+                  {notes.length}/1000 characters
+                </p>
               </section>
 
-              {/* SECURITY INFORMATION */}
-
-              <div className="flex items-start gap-4 rounded-xl border border-[#E7D9CA] bg-[#F4EDE3] p-6">
-                <LockKeyhole
-                  size={24}
+              <div className="flex items-start gap-3 rounded-xl bg-[#F4EDE3] p-5 text-sm text-[#655A53]">
+                <ShieldCheck
+                  size={22}
                   className="shrink-0 text-[#B96B4B]"
                 />
 
-                <div>
-                  <h3 className="text-sm font-bold">
-                    Secure Preorder Protection
-                  </h3>
-
-                  <p className="mt-3 text-xs leading-7 text-[#80756D]">
-                    Savoria verifies your reservation,
-                    checks dish availability, and calculates
-                    prices using the restaurant database.
-                    Repeated identical checkout submissions
-                    reuse the same checkout identifier
-                    to help prevent duplicate orders.
-                  </p>
-                </div>
+                <p className="leading-7">
+                  Savoria validates your order on the
+                  server and calculates dish prices
+                  from the current restaurant menu.
+                  Your order is initially pending
+                  restaurant processing.
+                </p>
               </div>
             </div>
 
             {/* ORDER SUMMARY */}
 
-            <aside className="overflow-hidden rounded-2xl border border-[#E7D9CA] bg-[#FFFCF8] lg:sticky lg:top-6">
+            <aside className="overflow-hidden rounded-2xl border border-[#E7D9CA] bg-white lg:sticky lg:top-6">
               <div className="bg-[#211A17] p-7 text-white">
-                <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#D99B74]">
-                  Your Savoria Order
+                <p className="text-xs uppercase tracking-widest text-[#D99B74]">
+                  Savoria Checkout
                 </p>
 
                 <h2 className="mt-3 font-serif text-3xl">
                   Order Summary
                 </h2>
 
-                <p className="mt-3 text-xs text-[#D8BAA5]">
+                <p className="mt-3 text-xs text-[#E8DCD3]">
                   {totalQuantity} items selected
                 </p>
               </div>
@@ -1130,145 +1193,94 @@ export default function CheckoutPage() {
                 {checkoutItems.map((item) => (
                   <div
                     key={item.id}
-                    className="flex items-start justify-between gap-4 border-b border-[#E9DED3] pb-5"
+                    className="flex justify-between gap-4 border-b border-[#E7D9CA] pb-4"
                   >
-                    <div className="flex min-w-0 gap-3">
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[#F2E3D7] text-[#B96B4B]">
-                        <UtensilsCrossed size={21} />
-                      </div>
+                    <div>
+                      <p className="text-sm font-semibold">
+                        {item.name}
+                      </p>
 
-                      <div>
-                        <h3 className="text-sm font-semibold">
-                          {item.name}
-                        </h3>
-
-                        <p className="mt-2 text-xs text-[#80756D]">
-                          Qty {item.quantity} ×{" "}
-                          {money(item.priceCents)}
-                        </p>
-                      </div>
+                      <p className="mt-2 text-xs text-[#80756D]">
+                        {item.quantity} ×{" "}
+                        {formatMoney(item.priceCents)}
+                      </p>
                     </div>
 
                     <p className="shrink-0 text-sm font-bold">
-                      {money(item.totalCents)}
+                      {formatMoney(
+                        item.priceCents *
+                          item.quantity
+                      )}
                     </p>
                   </div>
                 ))}
 
                 {invalidCart && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs leading-6 text-amber-900">
+                  <p className="rounded-lg bg-amber-50 p-4 text-xs text-amber-900">
                     Some dishes are unavailable or exceed
-                    checkout limits. Please review your
-                    shopping cart.
-                  </div>
+                    checkout limits. Please review your cart.
+                  </p>
                 )}
 
-                <div className="space-y-4 pt-2">
-                  <div className="flex justify-between text-sm text-[#80756D]">
-                    <span>Items</span>
-                    <span>{totalQuantity}</span>
-                  </div>
-
-                  <div className="flex justify-between text-sm text-[#80756D]">
-                    <span>Subtotal</span>
-                    <span>{money(totalCents)}</span>
-                  </div>
-
-                  <div className="border-t border-[#E9DED3] pt-5">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="font-serif text-xl">
-                        Total
-                      </span>
-
-                      <span className="font-serif text-2xl font-bold text-[#B96B4B]">
-                        {money(totalCents)}
-                      </span>
-                    </div>
-                  </div>
+                <div className="flex justify-between text-sm">
+                  <span>Subtotal</span>
+                  <span>{formatMoney(totalCents)}</span>
                 </div>
 
-                {selectedReservation && (
-                  <div className="rounded-xl bg-[#F4EDE3] p-5">
-                    <p className="text-xs font-bold uppercase tracking-wider text-[#B96B4B]">
-                      Selected Reservation
-                    </p>
+                <div className="flex justify-between border-t border-[#E7D9CA] pt-5">
+                  <span className="font-serif text-xl">
+                    Total
+                  </span>
 
-                    <p className="mt-3 text-sm font-semibold">
-                      Booking #{selectedReservation.id}
-                    </p>
+                  <strong className="font-serif text-2xl text-[#B96B4B]">
+                    {formatMoney(totalCents)}
+                  </strong>
+                </div>
 
-                    <p className="mt-2 text-xs leading-6 text-[#80756D]">
-                      {formatDate(
-                        selectedReservation.reservation_date
-                      )}{" "}
-                      at{" "}
-                      {formatTime(
-                        selectedReservation.reservation_time
-                      )}
-                    </p>
-                  </div>
-                )}
+                <p className="text-xs text-[#80756D]">
+                  {orderType === "delivery"
+                    ? "Food subtotal only. Delivery charges have not been configured."
+                    : "Dine-in preorder for your selected reservation."}
+                </p>
 
                 <button
                   type="submit"
                   disabled={!canSubmit}
-                  className="flex w-full items-center justify-center gap-3 rounded-xl bg-[#B96B4B] px-5 py-4 text-sm font-bold text-white transition hover:bg-[#A65B3C] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex w-full items-center justify-center gap-3 rounded-xl bg-[#B96B4B] px-5 py-4 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {submitting ? (
                     <>
                       <Loader2
-                        size={19}
+                        size={18}
                         className="animate-spin"
                       />
-                      Processing Preorder...
+                      Placing Order...
                     </>
                   ) : (
                     <>
-                      <ChefHat size={19} />
-                      Place Preorder
-                      <ArrowRight size={17} />
+                      {orderType === "delivery" ? (
+                        <Truck size={19} />
+                      ) : (
+                        <UtensilsCrossed size={19} />
+                      )}
+
+                      {orderType === "delivery"
+                        ? "Place Delivery Order"
+                        : "Place Dine-In Preorder"}
+
+                      <ArrowRight size={16} />
                     </>
                   )}
                 </button>
 
                 <p className="text-center text-xs leading-6 text-[#80756D]">
-                  Your preorder is submitted securely.
-                  No online payment is collected here.
+                  No online payment is collected.
                 </p>
-
-                <Link
-                  href="/cart"
-                  className="flex items-center justify-center gap-2 text-xs font-semibold text-[#B96B4B]"
-                >
-                  <ShoppingBag size={16} />
-                  Edit Cart
-                </Link>
               </div>
             </aside>
           </form>
         )}
       </div>
-
-      {/* FOOTER */}
-
-      <footer className="bg-[#211A17] px-6 py-10 text-center text-[#E9DED2]">
-        <Link
-          href="/"
-          className="font-serif text-4xl"
-        >
-          Savoria
-          <span className="text-[#D99B74]">.</span>
-        </Link>
-
-        <p className="mt-5 text-xs text-[#BCAA9F]">
-          Beautiful food. Wonderful moments.
-        </p>
-
-        <p className="mt-7 text-xs text-[#9D9088]">
-          © {new Date().getFullYear()} Savoria.
-          All rights reserved.
-        </p>
-      </footer>
     </main>
   );
 }

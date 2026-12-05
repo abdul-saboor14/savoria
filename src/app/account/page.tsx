@@ -1,32 +1,33 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+
 import {
-  UserRound,
-  ShieldCheck,
-  UtensilsCrossed,
-  ShoppingBag,
   ArrowRight,
-  Sparkles,
+  CalendarDays,
+  Mail,
+  ShieldCheck,
+  ShoppingBag,
+  UserRound,
 } from "lucide-react";
 
 import { auth } from "@/lib/auth";
-import LogoutButton from "@/components/LogoutButton";
+
+import CustomerDeliveryAddressForm from "@/components/CustomerDeliveryAddressForm";
 
 export const dynamic = "force-dynamic";
 
-export default async function CustomerDashboard() {
-  // Check the customer's Better Auth session.
+export default async function CustomerAccountPage() {
+  // Verify the signed-in customer on the server.
+
   const session = await auth.api.getSession({
     headers: await headers(),
   });
 
-  // Redirect visitors who are not logged in.
   if (!session) {
     redirect("/login");
   }
 
-  // Only customers can access this dashboard.
   const role = session.user.role ?? "user";
 
   if (role !== "user") {
@@ -36,363 +37,142 @@ export default async function CustomerDashboard() {
   const customer = session.user;
 
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        background: "#F4EDE3",
-        color: "#211A17",
-      }}
-    >
-      {/* HEADER */}
-      <header
-        style={{
-          background: "#211A17",
-          padding: "22px clamp(20px, 6vw, 90px)",
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: 20,
-          flexWrap: "wrap",
-        }}
-      >
-        <Link
-          href="/"
-          style={{
-            fontFamily: "Georgia, serif",
-            fontSize: 32,
-            fontWeight: 700,
-            color: "#FFFFFF",
-            textDecoration: "none",
-          }}
-        >
-          Savoria
-          <span style={{ color: "#B96B4B" }}>.</span>
-        </Link>
+    <main className="min-h-screen bg-[#F8F4ED] text-[#211A17]">
+      {/* PAGE HEADER */}
 
-        {/* HEADER ACTIONS */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 20,
-            flexWrap: "wrap",
-          }}
-        >
-          <Link
-            href="/"
-            style={{
-              color: "#E6D5C9",
-              textDecoration: "none",
-              fontSize: 13,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-            }}
-          >
-            Back to Restaurant
-            <ArrowRight size={15} />
-          </Link>
-
-          {/* WORKING LOGOUT BUTTON */}
-          <LogoutButton />
-        </div>
-      </header>
-
-      {/* MAIN CONTENT */}
-      <main
-        style={{
-          maxWidth: 1120,
-          margin: "0 auto",
-          padding: "75px 22px 110px",
-        }}
-      >
-        {/* WELCOME SECTION */}
-        <section style={{ marginBottom: 45 }}>
-          <p
-            style={{
-              color: "#B96B4B",
-              letterSpacing: 3,
-              fontSize: 11,
-              fontWeight: 700,
-              marginBottom: 18,
-            }}
-          >
-            SAVORIA CUSTOMER PORTAL
+      <section className="bg-[#211A17] px-5 py-14 text-white md:py-20">
+        <div className="mx-auto max-w-6xl">
+          <p className="mb-5 text-xs font-bold uppercase tracking-[0.25em] text-[#D99B74]">
+            Savoria Customer Portal
           </p>
 
-          <h1
-            style={{
-              fontFamily: "Georgia, serif",
-              fontSize: "clamp(39px, 6vw, 64px)",
-              fontWeight: 400,
-              marginBottom: 17,
-            }}
-          >
-            Welcome back,
-            <br />
-            <em style={{ color: "#B96B4B" }}>
-              {customer.name}.
+          <h1 className="font-serif text-4xl md:text-6xl">
+            Account{" "}
+            <em className="text-[#D99B74]">
+              Settings.
             </em>
           </h1>
 
-          <p
-            style={{
-              color: "#80756D",
-              lineHeight: 1.9,
-              maxWidth: 580,
-            }}
-          >
-            Your dining experience begins here. Discover
-            Savoria, manage your account, and enjoy
-            everything we're preparing for you.
+          <p className="mt-6 max-w-2xl text-sm leading-8 text-[#E3D8D0]">
+            Manage your customer information and
+            delivery address for future Savoria orders.
           </p>
-        </section>
+        </div>
+      </section>
 
-        {/* ACCOUNT INFORMATION */}
-        <section
-          style={{
-            background: "#FFFCF7",
-            border: "1px solid #E5DACE",
-            borderRadius: 15,
-            padding: "clamp(24px, 5vw, 38px)",
-            marginBottom: 30,
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 13,
-              marginBottom: 28,
-            }}
-          >
-            <UserRound size={25} color="#B96B4B" />
+      <div className="mx-auto max-w-6xl space-y-8 px-5 py-12 md:py-16">
+        {/* CUSTOMER DETAILS */}
 
-            <h2
-              style={{
-                fontFamily: "Georgia, serif",
-                fontSize: 28,
-              }}
-            >
-              My Account
-            </h2>
-          </div>
-
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns:
-                "repeat(auto-fit, minmax(220px, 1fr))",
-              gap: 25,
-            }}
-          >
-            <div>
-              <p style={fieldLabel}>FULL NAME</p>
-              <p style={fieldValue}>{customer.name}</p>
+        <section className="rounded-2xl border border-[#E7D9CA] bg-[#FFFCF8] p-6 md:p-8">
+          <div className="mb-8 flex items-center gap-4">
+            <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-[#E8D7C9] text-[#B96B4B]">
+              <UserRound size={27} />
             </div>
 
             <div>
-              <p style={fieldLabel}>EMAIL ADDRESS</p>
-              <p style={fieldValue}>{customer.email}</p>
-            </div>
+              <p className="text-xs font-bold uppercase tracking-widest text-[#B96B4B]">
+                Personal Information
+              </p>
 
-            <div>
-              <p style={fieldLabel}>ACCOUNT TYPE</p>
-              <p style={fieldValue}>Customer</p>
+              <h2 className="mt-2 font-serif text-3xl">
+                My Profile
+              </h2>
             </div>
           </div>
 
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              marginTop: 32,
-              paddingTop: 20,
-              borderTop: "1px solid #E5DACE",
-              color: "#54775B",
-              fontSize: 13,
-              fontWeight: 700,
-            }}
-          >
-            <ShieldCheck size={19} />
-            Protected by Better Auth
+          <div className="grid gap-6 md:grid-cols-2">
+            <div className="rounded-xl bg-[#F4EDE3] p-5">
+              <div className="mb-3 flex items-center gap-2 text-[#B96B4B]">
+                <UserRound size={18} />
+
+                <span className="text-xs font-bold uppercase tracking-wider">
+                  Full Name
+                </span>
+              </div>
+
+              <p className="break-words text-lg font-semibold">
+                {customer.name}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-[#F4EDE3] p-5">
+              <div className="mb-3 flex items-center gap-2 text-[#B96B4B]">
+                <Mail size={18} />
+
+                <span className="text-xs font-bold uppercase tracking-wider">
+                  Email Address
+                </span>
+              </div>
+
+              <p className="break-all text-lg font-semibold">
+                {customer.email}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-7 flex items-center gap-3 border-t border-[#E7D9CA] pt-6 text-sm text-[#54775B]">
+            <ShieldCheck size={20} />
+
+            <span>
+              Signed in as a Savoria Customer
+            </span>
           </div>
         </section>
 
-        {/* RESTAURANT EXPERIENCE */}
-        <section
-          style={{
-            background: "#211A17",
-            borderRadius: 15,
-            padding: "clamp(28px, 6vw, 48px)",
-            color: "#F4EDE3",
-            marginBottom: 30,
-          }}
-        >
-          <Sparkles
-            size={28}
-            color="#D99B74"
-            style={{ marginBottom: 20 }}
-          />
+        {/* DELIVERY ADDRESS */}
 
-          <h2
-            style={{
-              fontFamily: "Georgia, serif",
-              fontSize: "clamp(29px, 4vw, 42px)",
-              fontWeight: 400,
-              marginBottom: 15,
-            }}
-          >
-            Beautiful moments begin here.
-          </h2>
+        <CustomerDeliveryAddressForm />
 
-          <p
-            style={{
-              color: "#C7B7AB",
-              lineHeight: 1.9,
-              maxWidth: 650,
-              marginBottom: 30,
-            }}
+        {/* CUSTOMER SHORTCUTS */}
+
+        <section className="grid gap-5 md:grid-cols-2">
+          <Link
+            href="/account/orders"
+            className="group rounded-2xl border border-[#E7D9CA] bg-[#FFFCF8] p-7 transition hover:border-[#B96B4B]"
           >
-            We're building your personal dining space,
-            including menu browsing, food ordering,
-            and reservation management.
-          </p>
+            <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-xl bg-[#E8D7C9] text-[#B96B4B]">
+              <ShoppingBag size={24} />
+            </div>
+
+            <h3 className="font-serif text-2xl">
+              My Orders
+            </h3>
+
+            <p className="mt-3 text-sm leading-7 text-[#80756D]">
+              View your food orders and check their
+              current status.
+            </p>
+
+            <span className="mt-6 inline-flex items-center gap-2 text-sm font-bold text-[#B96B4B]">
+              View Orders
+              <ArrowRight size={17} />
+            </span>
+          </Link>
 
           <Link
-            href="/"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 12,
-              padding: "15px 22px",
-              background: "#B96B4B",
-              color: "#FFFFFF",
-              fontSize: 13,
-              fontWeight: 700,
-              textDecoration: "none",
-              borderRadius: 5,
-            }}
+            href="/reservations"
+            className="group rounded-2xl border border-[#E7D9CA] bg-[#FFFCF8] p-7 transition hover:border-[#B96B4B]"
           >
-            Explore Savoria
-            <ArrowRight size={17} />
+            <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-xl bg-[#E8D7C9] text-[#B96B4B]">
+              <CalendarDays size={24} />
+            </div>
+
+            <h3 className="font-serif text-2xl">
+              Table Reservations
+            </h3>
+
+            <p className="mt-3 text-sm leading-7 text-[#80756D]">
+              View upcoming reservations or request
+              a table for your next restaurant visit.
+            </p>
+
+            <span className="mt-6 inline-flex items-center gap-2 text-sm font-bold text-[#B96B4B]">
+              Manage Reservations
+              <ArrowRight size={17} />
+            </span>
           </Link>
         </section>
-
-        {/* UPCOMING FEATURES */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns:
-              "repeat(auto-fit, minmax(240px, 1fr))",
-            gap: 20,
-          }}
-        >
-          <FeatureCard
-            icon={<UtensilsCrossed size={25} />}
-            title="Restaurant Menu"
-            description="Explore our dishes and discover your favourites."
-          />
-
-          <FeatureCard
-            icon={<ShoppingBag size={25} />}
-            title="Food Ordering"
-            description="Place and track your orders after the ordering system is connected."
-          />
-        </div>
-      </main>
-
-      {/* FOOTER */}
-      <footer
-        style={{
-          background: "#211A17",
-          color: "#C7B7AB",
-          padding: "25px 20px",
-          textAlign: "center",
-          fontSize: 12,
-        }}
-      >
-        © {new Date().getFullYear()} Savoria.
-        All rights reserved.
-      </footer>
-    </div>
-  );
-}
-
-const fieldLabel: React.CSSProperties = {
-  color: "#B96B4B",
-  fontSize: 11,
-  letterSpacing: 1.5,
-  fontWeight: 700,
-  marginBottom: 10,
-};
-
-const fieldValue: React.CSSProperties = {
-  color: "#211A17",
-  fontSize: 17,
-  fontWeight: 600,
-  overflowWrap: "anywhere",
-};
-
-function FeatureCard({
-  icon,
-  title,
-  description,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  description: string;
-}) {
-  return (
-    <div
-      style={{
-        background: "#FFFCF7",
-        border: "1px solid #E5DACE",
-        padding: 30,
-        borderRadius: 14,
-      }}
-    >
-      <div
-        style={{
-          color: "#B96B4B",
-          marginBottom: 20,
-        }}
-      >
-        {icon}
       </div>
-
-      <h3
-        style={{
-          fontFamily: "Georgia, serif",
-          fontSize: 24,
-          marginBottom: 13,
-        }}
-      >
-        {title}
-      </h3>
-
-      <p
-        style={{
-          fontSize: 14,
-          color: "#80756D",
-          lineHeight: 1.8,
-        }}
-      >
-        {description}
-      </p>
-
-      <p
-        style={{
-          color: "#B96B4B",
-          fontSize: 11,
-          fontWeight: 700,
-          letterSpacing: 1,
-          marginTop: 20,
-        }}
-      >
-        COMING NEXT
-      </p>
-    </div>
+    </main>
   );
 }

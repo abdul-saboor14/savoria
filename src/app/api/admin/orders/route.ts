@@ -56,9 +56,7 @@ function isOrderStatus(
 ): value is OrderStatus {
   return (
     typeof value === "string" &&
-    VALID_STATUSES.some(
-      (status) => status === value
-    )
+    VALID_STATUSES.includes(value as OrderStatus)
   );
 }
 
@@ -71,11 +69,9 @@ async function getStaffSession() {
     return null;
   }
 
-  const role = session.user.role;
-
   if (
     !hasRestaurantPermission(
-      role,
+      session.user.role,
       "orders:view_all"
     )
   ) {
@@ -126,7 +122,7 @@ function handleDatabaseError(error: unknown) {
   }
 
   console.error(
-    "Savoria staff orders API error:",
+    "Savoria Admin Orders API error:",
     error
   );
 
@@ -136,23 +132,26 @@ function handleDatabaseError(error: unknown) {
   );
 }
 
-// ==================================================
-// GET — VIEW RESTAURANT ORDERS
-// ==================================================
+// =====================================================
+// GET — ALL RESTAURANT ORDERS
+// =====================================================
 //
-// Main Admin:
-// Can view all restaurant orders.
+// Main Admin and authorised Waiters can view orders.
 //
-// Waiter:
-// Can view orders to identify those ready
-// for completion.
+// Both fulfillment types are supported:
 //
-// Menu Editor / Customer:
-// Access denied.
+// delivery:
+// - Scheduled delivery date/time
+// - Saved delivery address snapshot
 //
-// Customer ownership information is retrieved
-// from the database, not the request.
-// ==================================================
+// dine_in:
+// - Reservation date/time
+// - Guest count
+// - Assigned restaurant table
+//
+// All order prices and customer information
+// come directly from the database.
+// =====================================================
 
 export async function GET() {
   try {
@@ -170,9 +169,22 @@ export async function GET() {
         o.id,
         o.customer_id,
         o.reservation_id,
+
+        o.fulfillment_type,
+
         o.status,
         o.total,
         o.notes,
+
+        o.delivery_date,
+
+        TO_CHAR(
+          o.delivery_time,
+          'HH24:MI'
+        ) AS delivery_time,
+
+        o.delivery_address_snapshot,
+
         o.created_at,
         o.updated_at,
 
@@ -187,10 +199,11 @@ export async function GET() {
         ) AS reservation_time,
 
         r.guest_count,
-
         r.status AS reservation_status,
 
+        t.id AS table_id,
         t.table_name,
+        t.seating_capacity AS table_capacity,
 
         COALESCE(
           (
@@ -198,6 +211,7 @@ export async function GET() {
               JSONB_BUILD_OBJECT(
                 'id', oi.id,
                 'menu_item_id', oi.menu_item_id,
+                'name', oi.item_name,
                 'item_name', oi.item_name,
                 'quantity', oi.quantity,
                 'unit_price', oi.unit_price
@@ -209,7 +223,6 @@ export async function GET() {
 
             WHERE oi.order_id = o.id
           ),
-
           '[]'::jsonb
         ) AS items
 
@@ -225,6 +238,16 @@ export async function GET() {
         ON t.id = r.table_id
 
       ORDER BY
+        CASE
+          WHEN o.status IN (
+            'pending',
+            'confirmed',
+            'preparing'
+          )
+          THEN 0
+          ELSE 1
+        END,
+
         o.created_at DESC,
         o.id DESC
 
@@ -260,32 +283,26 @@ export async function GET() {
   }
 }
 
-// ==================================================
-// PATCH — CHANGE ORDER STATUS
-// ==================================================
-//
-// Request:
-//
-// {
-//   "id": 123,
-//   "status": "completed"
-// }
+// =====================================================
+// PATCH — UPDATE ORDER STATUS
+// =====================================================
 //
 // Main Admin:
+//
 // pending -> confirmed
-// confirmed -> preparing
-// preparing -> completed
 // pending -> cancelled
+// confirmed -> preparing
 // confirmed -> cancelled
+// preparing -> completed
 //
 // Waiter:
+//
 // preparing -> completed ONLY
 //
-// Completed and cancelled orders are terminal.
+// These rules apply to BOTH delivery and dine-in.
 //
-// Status is checked against the actual database
-// value as part of the update.
-// ==================================================
+// Completed and cancelled orders are terminal.
+// =====================================================
 
 export async function PATCH(
   request: NextRequest
@@ -322,10 +339,7 @@ export async function PATCH(
       );
     }
 
-    const input = body as Record<
-      string,
-      unknown
-    >;
+    const input = body as Record<string, unknown>;
 
     const orderId = input.id ?? input.order_id;
 
@@ -366,16 +380,12 @@ export async function PATCH(
       );
     }
 
-    // ------------------------------------------------
-    // ALLOWED STATUS TRANSITIONS
-    // ------------------------------------------------
+    // The actual status is checked inside SQL
+    // to prevent stale browser updates.
     //
-    // The database update below rechecks the current
-    // status in the UPDATE statement itself.
-    //
-    // This avoids applying an update based only
-    // on stale information from the browser.
-    // ------------------------------------------------
+    // Delivery orders have no reservation.
+    // Dine-in orders must not have a cancelled
+    // reservation.
 
     const result = await db.execute(sql`
       UPDATE restaurant_orders o
@@ -399,9 +409,7 @@ export async function PATCH(
                 )
               )
 
-              OR
-
-              (
+              OR (
                 o.status = 'confirmed'
                 AND ${nextStatus} IN (
                   'preparing',
@@ -409,20 +417,15 @@ export async function PATCH(
                 )
               )
 
-              OR
-
-              (
+              OR (
                 o.status = 'preparing'
                 AND ${nextStatus} = 'completed'
               )
             )
           )
 
-          OR
-
-          (
+          OR (
             ${isWaiter}::boolean = TRUE
-
             AND o.status = 'preparing'
             AND ${nextStatus} = 'completed'
           )
@@ -433,11 +436,8 @@ export async function PATCH(
 
           OR EXISTS (
             SELECT 1
-
             FROM restaurant_reservations r
-
             WHERE r.id = o.reservation_id
-
               AND r.status <> 'cancelled'
           )
         )
@@ -446,30 +446,31 @@ export async function PATCH(
         id,
         customer_id,
         reservation_id,
+        fulfillment_type,
         status,
         total,
         notes,
+        delivery_date,
+
+        TO_CHAR(
+          delivery_time,
+          'HH24:MI'
+        ) AS delivery_time,
+
         created_at,
         updated_at
     `);
 
     if (result.rows.length === 0) {
       return errorResponse(
-        "Order not found, its current status does not allow this transition, or its reservation is cancelled.",
+        "Order not found, its status does not allow this change, or its linked reservation is cancelled.",
         409
       );
     }
 
     const order = result.rows[0];
 
-    // Additional consistency check against our
-    // central permission policy.
-    //
-    // The SQL UPDATE is the authoritative
-    // concurrency-aware transition enforcement.
-    //
-    // The shared helper defines the matching
-    // application-level permission requirements.
+    // Match the shared staff permissions policy.
 
     if (
       nextStatus === "completed" &&
@@ -493,7 +494,6 @@ export async function PATCH(
       {
         message:
           "Order status updated successfully.",
-
         order,
       },
       {
